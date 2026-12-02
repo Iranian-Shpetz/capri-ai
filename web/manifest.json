@@ -1,0 +1,10 @@
+{
+  "name": "Капри",
+  "short_name": "Капри",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#100d14",
+  "theme_color": "#17131f",
+  "lang": "ru",
+  "icons": []
+}

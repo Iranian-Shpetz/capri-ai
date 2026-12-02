@@ -1,0 +1,14 @@
+README.md
+pyproject.toml
+backend/__init__.py
+backend/app/__init__.py
+backend/app/config.py
+backend/app/db.py
+backend/app/main.py
+backend/app/personality.py
+capri_ai.egg-info/PKG-INFO
+capri_ai.egg-info/SOURCES.txt
+capri_ai.egg-info/dependency_links.txt
+capri_ai.egg-info/requires.txt
+capri_ai.egg-info/top_level.txt
+tests/test_api.py
