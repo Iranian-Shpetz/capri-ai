@@ -3,7 +3,9 @@
 
   <application
       android:allowBackup="false"
-      android:label="Капри"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:label="Kapri AI"
       android:usesCleartextTraffic="true"
       android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity
