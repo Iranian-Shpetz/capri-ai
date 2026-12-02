@@ -14,9 +14,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -42,11 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -56,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
@@ -64,9 +71,14 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -124,6 +136,10 @@ class MainActivity : ComponentActivity() {
 fun CapriScreen() {
     val context = LocalContext.current.applicationContext
     val preferences = remember { encryptedPreferences(context) }
+    val conversationStore = remember { ConversationStore(context) }
+    DisposableEffect(conversationStore) {
+        onDispose { conversationStore.close() }
+    }
     var userName by remember {
         mutableStateOf(preferences.getString("user_name", "").orEmpty())
     }
@@ -145,6 +161,7 @@ fun CapriScreen() {
     var historyLoading by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf("") }
     var initialHistoryLoadComplete by remember { mutableStateOf(false) }
+    var offlineMode by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ConversationSummary?>(null) }
     val messages = remember {
         mutableStateListOf(
@@ -162,33 +179,88 @@ fun CapriScreen() {
     val gson = remember { Gson() }
 
     LaunchedEffect(serverUrl, apiKey) {
-        if (serverUrl.isBlank()) return@LaunchedEffect
+        val cached = withContext(Dispatchers.IO) { conversationStore.conversations() }
+        conversations.clear()
+        conversations.addAll(cached)
+        val preferredId = preferences.getString("conversation_id", null)
+        val cachedSelected = cached.firstOrNull { it.id == preferredId } ?: cached.firstOrNull()
+        if (cachedSelected != null) {
+            conversationId = cachedSelected.id
+            preferences.edit().putString("conversation_id", cachedSelected.id).apply()
+            val cachedMessages = withContext(Dispatchers.IO) {
+                conversationStore.messages(cachedSelected.id)
+            }
+            messages.clear()
+            messages.addAll(cachedMessages.map { ChatMessage(it.role, it.content) })
+            if (messages.isEmpty()) {
+                messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
+            }
+        }
+
+        if (serverUrl.isBlank()) {
+            offlineMode = cachedSelected != null
+            if (cachedSelected != null) {
+                historyError = "Сервер не настроен. Показаны сохранённые на устройстве диалоги."
+            }
+            initialHistoryLoadComplete = true
+            return@LaunchedEffect
+        }
+
         historyLoading = true
         try {
-            val loaded = fetchConversations(serverUrl, apiKey, gson)
+            val loaded = refreshAndCacheConversations(
+                serverUrl,
+                apiKey,
+                gson,
+                conversationStore
+            )
             conversations.clear()
             conversations.addAll(loaded)
-            val preferredId = preferences.getString("conversation_id", null)
             val selected = loaded.firstOrNull { it.id == preferredId } ?: loaded.firstOrNull()
             if (selected != null) {
+                val transcript = fetchConversationMessages(serverUrl, apiKey, selected.id, gson)
+                withContext(Dispatchers.IO) {
+                    conversationStore.replaceMessages(selected.id, transcript)
+                }
                 conversationId = selected.id
                 preferences.edit().putString("conversation_id", selected.id).apply()
                 messages.clear()
-                messages.addAll(
-                    fetchConversationMessages(serverUrl, apiKey, selected.id, gson)
-                        .map { ChatMessage(it.role, it.content) }
-                )
+                messages.addAll(transcript.map { ChatMessage(it.role, it.content) })
                 if (messages.isEmpty()) {
                     messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
                 }
             } else {
-                val created = createConversation(serverUrl, apiKey, gson)
+                val created = createAndCacheConversation(
+                    serverUrl,
+                    apiKey,
+                    gson,
+                    conversationStore
+                )
                 conversations.add(0, created)
                 conversationId = created.id
                 preferences.edit().putString("conversation_id", created.id).apply()
             }
+            offlineMode = false
             historyError = ""
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
+            if (cachedSelected != null) {
+                conversationId = cachedSelected.id
+                preferences.edit().putString("conversation_id", cachedSelected.id).apply()
+                val cachedMessages = withContext(Dispatchers.IO) {
+                    conversationStore.messages(cachedSelected.id)
+                }
+                messages.clear()
+                messages.addAll(cachedMessages.map { ChatMessage(it.role, it.content) })
+                if (messages.isEmpty()) {
+                    messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
+                }
+            } else {
+                conversationId = null
+                preferences.edit().remove("conversation_id").apply()
+            }
+            offlineMode = cachedSelected != null
             historyError = error.message ?: "Не удалось загрузить историю."
         } finally {
             historyLoading = false
@@ -202,10 +274,28 @@ fun CapriScreen() {
         }
         historyLoading = true
         try {
+            val loaded = refreshAndCacheConversations(
+                serverUrl,
+                apiKey,
+                gson,
+                conversationStore
+            )
             conversations.clear()
-            conversations.addAll(fetchConversations(serverUrl, apiKey, gson))
-            historyError = ""
+            conversations.addAll(loaded)
+            offlineMode = false
+            val cacheFailures = cacheConversationTranscripts(
+                serverUrl,
+                apiKey,
+                gson,
+                conversationStore,
+                loaded
+            )
+            historyError = cacheFailureMessage(cacheFailures)
         } catch (error: Exception) {
+            val cached = withContext(Dispatchers.IO) { conversationStore.conversations() }
+            conversations.clear()
+            conversations.addAll(cached)
+            offlineMode = cached.isNotEmpty()
             historyError = error.message ?: "Не удалось обновить историю."
         } finally {
             historyLoading = false
@@ -248,15 +338,26 @@ fun CapriScreen() {
             messages += ChatMessage("user", text)
             scope.launch {
                 try {
-                    val activeId = conversationId ?: createConversation(endpoint, key, gson).id.also {
+                    val activeId = conversationId ?: createAndCacheConversation(
+                        endpoint,
+                        key,
+                        gson,
+                        conversationStore
+                    ).id.also {
                         conversationId = it
                         preferences.edit().putString("conversation_id", it).apply()
                     }
                     val answer = sendMessage(endpoint, key, activeId, text, gson)
+                    withContext(Dispatchers.IO) {
+                        conversationStore.addMessage(activeId, "user", text)
+                        conversationStore.addMessage(activeId, "assistant", answer)
+                    }
                     messages += ChatMessage("assistant", answer)
+                    offlineMode = false
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    offlineMode = true
                     val detail = error.message?.takeIf { it.isNotBlank() }
                         ?: error.javaClass.simpleName
                     messages += ChatMessage(
@@ -299,10 +400,30 @@ fun CapriScreen() {
                     scope.launch {
                         historyLoading = true
                         try {
+                            val loaded = refreshAndCacheConversations(
+                                serverUrl,
+                                apiKey,
+                                gson,
+                                conversationStore
+                            )
                             conversations.clear()
-                            conversations.addAll(fetchConversations(serverUrl, apiKey, gson))
-                            historyError = ""
+                            conversations.addAll(loaded)
+                            offlineMode = false
+                            val cacheFailures = cacheConversationTranscripts(
+                                serverUrl,
+                                apiKey,
+                                gson,
+                                conversationStore,
+                                loaded
+                            )
+                            historyError = cacheFailureMessage(cacheFailures)
                         } catch (error: Exception) {
+                            val cached = withContext(Dispatchers.IO) {
+                                conversationStore.conversations()
+                            }
+                            conversations.clear()
+                            conversations.addAll(cached)
+                            offlineMode = cached.isNotEmpty()
                             historyError = error.message ?: "Не удалось обновить историю."
                         } finally {
                             historyLoading = false
@@ -313,10 +434,16 @@ fun CapriScreen() {
                     scope.launch {
                         historyLoading = true
                         try {
-                            val created = createConversation(serverUrl, apiKey, gson)
+                            val created = createAndCacheConversation(
+                                serverUrl,
+                                apiKey,
+                                gson,
+                                conversationStore
+                            )
                             conversations.add(0, created)
                             conversationId = created.id
                             preferences.edit().putString("conversation_id", created.id).apply()
+                            offlineMode = false
                             messages.clear()
                             messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
                             historyError = ""
@@ -332,12 +459,30 @@ fun CapriScreen() {
                     scope.launch {
                         historyLoading = true
                         try {
-                            val transcript = fetchConversationMessages(
-                                serverUrl,
-                                apiKey,
-                                selected.id,
-                                gson
-                            )
+                            val transcript = try {
+                                fetchConversationMessages(
+                                    serverUrl,
+                                    apiKey,
+                                    selected.id,
+                                    gson
+                                ).also { remoteMessages ->
+                                    withContext(Dispatchers.IO) {
+                                        conversationStore.replaceMessages(
+                                            selected.id,
+                                            remoteMessages
+                                        )
+                                    }
+                                    offlineMode = false
+                                }
+                            } catch (networkError: Exception) {
+                                val cachedMessages = withContext(Dispatchers.IO) {
+                                    conversationStore.messages(selected.id)
+                                }
+                                if (cachedMessages.isEmpty()) throw networkError
+                                offlineMode = true
+                                historyError = "Сервер недоступен. Открыта локальная копия."
+                                cachedMessages
+                            }
                             conversationId = selected.id
                             preferences.edit().putString("conversation_id", selected.id).apply()
                             messages.clear()
@@ -384,6 +529,18 @@ fun CapriScreen() {
                     onHistory = { showHistory = true },
                     onSettings = { showSettings = true }
                 )
+
+                if (offlineMode) {
+                    Text(
+                        "ЛОКАЛЬНАЯ КОПИЯ · СИНХРОНИЗАЦИЯ НЕДОСТУПНА",
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        color = Magenta,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
@@ -492,6 +649,9 @@ fun CapriScreen() {
                             scope.launch {
                                 try {
                                     deleteConversation(serverUrl, apiKey, target.id)
+                                    withContext(Dispatchers.IO) {
+                                        conversationStore.deleteConversation(target.id)
+                                    }
                                     conversations.removeAll { it.id == target.id }
                                     if (conversationId == target.id) {
                                         conversationId = null
@@ -1027,38 +1187,56 @@ private fun CyberHeader(
 @Composable
 private fun MessageBubble(item: ChatMessage, userName: String) {
     val isUser = item.role == "user"
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    var visible by remember(item) { mutableStateOf(false) }
+    val jitterOffset = with(LocalDensity.current) {
+        if (isUser) 3.dp.roundToPx() else (-3).dp.roundToPx()
+    }
+    LaunchedEffect(item) { visible = true }
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(
+            initialOffsetX = { width -> if (isUser) width / 8 else -width / 8 },
+            animationSpec = keyframes {
+                durationMillis = 230
+                IntOffset(jitterOffset, 0) at 60
+                IntOffset(-jitterOffset / 2, 0) at 95
+                IntOffset.Zero at 135
+            }
+        ) + fadeIn(tween(durationMillis = 105))
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomEnd = if (isUser) 4.dp else 16.dp,
-                        bottomStart = if (isUser) 16.dp else 4.dp
-                    )
-                )
-                .background(if (isUser) Color(0xFF291B32) else Color(0xEE111522))
-                .border(
-                    1.dp,
-                    if (isUser) Color(0x77FF3E9D) else Color(0x6645F3E2),
-                    RoundedCornerShape(16.dp)
-                )
-                .padding(horizontal = 14.dp, vertical = 11.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
         ) {
-            Text(
-                if (isUser) userName.ifBlank { "ПОЛЬЗОВАТЕЛЬ" }.uppercase() else "KAPRI AI",
-                color = if (isUser) Magenta else Cyan,
-                fontSize = 9.sp,
-                letterSpacing = 1.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(5.dp))
-            Text(item.text, color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp,
+                            bottomEnd = if (isUser) 4.dp else 16.dp,
+                            bottomStart = if (isUser) 16.dp else 4.dp
+                        )
+                    )
+                    .background(if (isUser) Color(0xFF291B32) else Color(0xEE111522))
+                    .border(
+                        1.dp,
+                        if (isUser) Color(0x77FF3E9D) else Color(0x6645F3E2),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 11.dp)
+            ) {
+                Text(
+                    if (isUser) userName.ifBlank { "ПОЛЬЗОВАТЕЛЬ" }.uppercase() else "KAPRI AI",
+                    color = if (isUser) Magenta else Cyan,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(item.text, color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+            }
         }
     }
 }
@@ -1073,6 +1251,31 @@ private fun GlitchBackdrop() {
             animation = tween(durationMillis = 4200, easing = LinearEasing)
         ),
         label = "scan"
+    )
+    val stutter by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 3200
+                0f at 0
+                0f at 470
+                1f at 490
+                (-0.65f) at 520
+                0.35f at 550
+                0f at 580
+                0f at 1280
+                (-1f) at 1300
+                0.55f at 1330
+                0f at 1360
+                0f at 2310
+                0.8f at 2330
+                (-0.45f) at 2360
+                0f at 2390
+                0f at 3200
+            }
+        ),
+        label = "stutter"
     )
     Canvas(Modifier.fillMaxSize()) {
         var y = 0f
@@ -1101,6 +1304,26 @@ private fun GlitchBackdrop() {
             strokeWidth = 2.dp.toPx(),
             cap = StrokeCap.Square
         )
+        val intensity = kotlin.math.abs(stutter)
+        if (intensity > 0.01f) {
+            val jitter = stutter * 18.dp.toPx()
+            val burstY = size.height * ((phase + 0.17f) % 1f)
+            drawRect(
+                color = Magenta.copy(alpha = 0.28f * intensity),
+                topLeft = Offset(size.width * 0.08f + jitter, burstY),
+                size = Size(size.width * 0.76f, 2.dp.toPx())
+            )
+            drawRect(
+                color = Cyan.copy(alpha = 0.24f * intensity),
+                topLeft = Offset(size.width * 0.2f - jitter, burstY + 5.dp.toPx()),
+                size = Size(size.width * 0.9f, 1.dp.toPx())
+            )
+            drawRect(
+                color = Color.White.copy(alpha = 0.12f * intensity),
+                topLeft = Offset(size.width * 0.56f + jitter / 2, burstY + 11.dp.toPx()),
+                size = Size(size.width * 0.3f, 3.dp.toPx())
+            )
+        }
     }
 }
 
@@ -1109,6 +1332,66 @@ private val httpClient: OkHttpClient = OkHttpClient.Builder()
     .readTimeout(300, TimeUnit.SECONDS)
     .writeTimeout(30, TimeUnit.SECONDS)
     .build()
+
+private suspend fun cacheConversationTranscripts(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson,
+    store: ConversationStore,
+    conversations: List<ConversationSummary>
+): List<String> = coroutineScope {
+    val semaphore = Semaphore(4)
+    conversations.map { conversation ->
+        async {
+            semaphore.withPermit {
+                try {
+                    val transcript = fetchConversationMessages(
+                        serverUrl,
+                        apiKey,
+                        conversation.id,
+                        gson
+                    )
+                    withContext(Dispatchers.IO) {
+                        store.replaceMessages(conversation.id, transcript)
+                    }
+                    null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    conversation.title.ifBlank { conversation.id }
+                }
+            }
+        }
+    }.awaitAll().filterNotNull()
+}
+
+private fun cacheFailureMessage(failures: List<String>): String {
+    if (failures.isEmpty()) return ""
+    val sample = failures.take(2).joinToString(", ")
+    return "Не удалось сохранить локально диалогов: ${failures.size} ($sample)."
+}
+
+private suspend fun refreshAndCacheConversations(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson,
+    store: ConversationStore
+): List<ConversationSummary> {
+    val loaded = fetchConversations(serverUrl, apiKey, gson)
+    withContext(Dispatchers.IO) { store.replaceConversations(loaded) }
+    return loaded
+}
+
+private suspend fun createAndCacheConversation(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson,
+    store: ConversationStore
+): ConversationSummary {
+    val created = createConversation(serverUrl, apiKey, gson)
+    withContext(Dispatchers.IO) { store.saveConversation(created) }
+    return created
+}
 
 private suspend fun sendMessage(
     serverUrl: String,
@@ -1129,7 +1412,9 @@ private suspend fun sendMessage(
     httpClient.newCall(request).execute().use { response ->
         val responseBody = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-            return@use "Сервер ответил ${response.code}: ${responseBody.take(400)}"
+            throw IllegalStateException(
+                "Сервер ответил ${response.code}: ${responseBody.take(400)}"
+            )
         }
         val answer = gson.fromJson(responseBody, ChatResponse::class.java)?.response
         answer?.takeIf { it.isNotBlank() } ?: "Сервер вернул пустой ответ."
