@@ -1,11 +1,19 @@
 package ai.capri
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,6 +22,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +44,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.content.ContextCompat
 import com.google.gson.Gson
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -49,6 +65,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -128,6 +145,66 @@ fun CapriScreen() {
     }
     val scope = rememberCoroutineScope()
     val gson = remember { Gson() }
+    var recording by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("") }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        voiceStatus = if (granted) {
+            "Микрофон разрешён — удержи кнопку ещё раз."
+        } else {
+            "Без доступа к микрофону голосовой ввод недоступен."
+        }
+    }
+    val voiceController = remember(context) { VoiceInputController(context) }
+    DisposableEffect(voiceController) {
+        onDispose {
+            voiceController.cancel()
+            voiceController.destroy()
+        }
+    }
+    voiceController.onResult = { recognizedText ->
+        val existingText = message.trim()
+        message = listOf(existingText, recognizedText).filter { it.isNotBlank() }.joinToString(" ")
+        recording = false
+        voiceStatus = ""
+    }
+    voiceController.onError = { error ->
+        recording = false
+        voiceStatus = error
+    }
+    val hasAudioPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+
+    val submitMessage: () -> Unit = {
+        val text = message.trim()
+        if (text.isNotBlank() && !sending) {
+            val endpoint = serverUrl.trim()
+            val key = apiKey.trim()
+            message = ""
+            sending = true
+            messages += ChatMessage("user", text)
+            scope.launch {
+                try {
+                    val answer = sendMessage(endpoint, key, sessionId, text, gson)
+                    messages += ChatMessage("assistant", answer)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val detail = error.message?.takeIf { it.isNotBlank() }
+                        ?: error.javaClass.simpleName
+                    messages += ChatMessage(
+                        "assistant",
+                        "Не удалось связаться с сервером: $detail\nПроверь адрес, подключение и API-ключ."
+                    )
+                } finally {
+                    sending = false
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -171,70 +248,73 @@ fun CapriScreen() {
                     items(messages) { item -> MessageBubble(item, userName) }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xEE111522))
-                        .border(1.dp, Color(0x5545F3E2), RoundedCornerShape(18.dp))
-                        .padding(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    OutlinedTextField(
-                        value = message,
-                        onValueChange = { message = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Напиши сообщение…", color = TextMuted) },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = cyberFieldColors()
+                    Text(
+                        text = when {
+                            recording -> "СЛУШАЮ · СВАЙП ВВЕРХ, ЧТОБЫ ОТМЕНИТЬ"
+                            voiceStatus.isNotBlank() -> voiceStatus
+                            else -> "НАЖМИ — ОТПРАВИТЬ · УДЕРЖИВАЙ — ГОЛОС"
+                        },
+                        modifier = Modifier.padding(start = 8.dp),
+                        color = if (recording) Magenta else TextMuted,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Button(
-                        enabled = !sending && message.isNotBlank(),
-                        onClick = {
-                            val text = message.trim()
-                            val endpoint = serverUrl.trim()
-                            val key = apiKey.trim()
-                            message = ""
-                            sending = true
-                            messages += ChatMessage("user", text)
-                            scope.launch {
-                                try {
-                                    val answer = sendMessage(endpoint, key, sessionId, text, gson)
-                                    messages += ChatMessage("assistant", answer)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    val detail = error.message?.takeIf { it.isNotBlank() }
-                                        ?: error.javaClass.simpleName
-                                    messages += ChatMessage(
-                                        "assistant",
-                                        "Не удалось связаться с сервером: $detail\nПроверь адрес, подключение и API-ключ."
-                                    )
-                                } finally {
-                                    sending = false
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xEE111522))
+                            .border(1.dp, Color(0x5545F3E2), RoundedCornerShape(18.dp))
+                            .padding(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = message,
+                            onValueChange = { message = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Напиши сообщение…", color = TextMuted) },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = cyberFieldColors()
+                        )
+                        HoldToTalkButton(
+                            sending = sending,
+                            recording = recording,
+                            onTap = submitMessage,
+                            onHoldStart = {
+                                if (!hasAudioPermission) {
+                                    voiceStatus = "Запрашиваю доступ к микрофону…"
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else if (!voiceController.start()) {
+                                    if (voiceStatus.isBlank()) {
+                                        voiceStatus = "Сервис распознавания речи недоступен."
+                                    }
+                                } else {
+                                    recording = true
+                                    voiceStatus = ""
+                                }
+                            },
+                            onHoldEnd = {
+                                if (recording) {
+                                    voiceStatus = "Распознаю речь…"
+                                    voiceController.stop()
+                                }
+                            },
+                            onHoldCancel = {
+                                if (recording) {
+                                    voiceController.cancel()
+                                    recording = false
+                                    voiceStatus = "Голосовой ввод отменён."
                                 }
                             }
-                        },
-                        modifier = Modifier.size(52.dp),
-                        shape = RoundedCornerShape(15.dp),
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Magenta,
-                            disabledContainerColor = Color(0xFF513048)
                         )
-                    ) {
-                        if (sending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(21.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Text("➤", fontSize = 20.sp, color = Color.White)
-                        }
                     }
                 }
             }
@@ -255,6 +335,193 @@ fun CapriScreen() {
             )
         }
     }
+}
+
+@Composable
+private fun HoldToTalkButton(
+    sending: Boolean,
+    recording: Boolean,
+    onTap: () -> Unit,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit,
+    onHoldCancel: () -> Unit
+) {
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnHoldStart by rememberUpdatedState(onHoldStart)
+    val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
+    val currentOnHoldCancel by rememberUpdatedState(onHoldCancel)
+
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(
+                when {
+                    sending -> Color(0xFF513048)
+                    recording -> Color(0xFFB82264)
+                    else -> Magenta
+                }
+            )
+            .semantics {
+                role = Role.Button
+                contentDescription = when {
+                    recording -> "Запись голоса. Свайп вверх для отмены."
+                    else -> "Отправить сообщение. Удерживайте для голосового ввода."
+                }
+            }
+            .pointerInput(sending) {
+                if (sending) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    var releasedBeforeHold = false
+                    var movedBeforeHold = false
+
+                    val completedBeforeLongPress = withTimeoutOrNull(
+                        viewConfiguration.longPressTimeoutMillis
+                    ) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                releasedBeforeHold = true
+                                break
+                            }
+                            if ((change.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                            ) {
+                                movedBeforeHold = true
+                                break
+                            }
+                        }
+                        false
+                    } != null
+
+                    if (!completedBeforeLongPress && !releasedBeforeHold && !movedBeforeHold) {
+                        currentOnHoldStart()
+                        val cancelDistance = 80.dp.toPx()
+                        var lastY = down.position.y
+                        var verticalTravel = 0f
+                        var cancelled = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                if (!cancelled) currentOnHoldEnd()
+                                break
+                            }
+
+                            verticalTravel += change.position.y - lastY
+                            lastY = change.position.y
+                            if (!cancelled && verticalTravel <= -cancelDistance) {
+                                cancelled = true
+                                currentOnHoldCancel()
+                            }
+                            change.consume()
+                        }
+                    } else if (releasedBeforeHold && !movedBeforeHold) {
+                        currentOnTap()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            sending -> CircularProgressIndicator(
+                modifier = Modifier.size(21.dp),
+                color = Color.White,
+                strokeWidth = 2.dp
+            )
+            recording -> Text("●", fontSize = 21.sp, color = Color.White)
+            else -> Text("➤", fontSize = 20.sp, color = Color.White)
+        }
+    }
+}
+
+private class VoiceInputController(context: Context) : RecognitionListener {
+    private val recognizer = if (SpeechRecognizer.isRecognitionAvailable(context)) {
+        SpeechRecognizer.createSpeechRecognizer(context)
+    } else {
+        null
+    }
+
+    var onResult: ((String) -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
+    private var cancelled = false
+
+    fun start(): Boolean {
+        val service = recognizer
+        if (service == null) {
+            onError?.invoke("На устройстве не найден сервис распознавания речи.")
+            return false
+        }
+
+        return try {
+            cancelled = false
+            service.setRecognitionListener(this)
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            }
+            service.startListening(intent)
+            true
+        } catch (error: Exception) {
+            onError?.invoke(error.message ?: "Не удалось начать запись.")
+            false
+        }
+    }
+
+    fun stop() {
+        recognizer?.stopListening()
+    }
+
+    fun cancel() {
+        cancelled = true
+        recognizer?.cancel()
+    }
+
+    fun destroy() {
+        cancelled = true
+        onResult = null
+        onError = null
+        recognizer?.destroy()
+    }
+
+    override fun onResults(results: Bundle?) {
+        if (cancelled) return
+        val text = results
+            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull()
+        if (text.isNullOrBlank()) {
+            onError?.invoke("Речь не распознана. Попробуй ещё раз.")
+        } else {
+            onResult?.invoke(text)
+        }
+    }
+
+    override fun onError(error: Int) {
+        if (cancelled) return
+        val message = when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "Не удалось получить звук с микрофона."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон."
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Сервис распознавания недоступен по сети."
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Речь не распознана. Попробуй ещё раз."
+            else -> "Ошибка распознавания речи ($error)."
+        }
+        onError?.invoke(message)
+    }
+
+    override fun onReadyForSpeech(params: Bundle?) = Unit
+    override fun onBeginningOfSpeech() = Unit
+    override fun onRmsChanged(rmsdB: Float) = Unit
+    override fun onBufferReceived(buffer: ByteArray?) = Unit
+    override fun onEndOfSpeech() = Unit
+    override fun onPartialResults(partialResults: Bundle?) = Unit
+    override fun onEvent(eventType: Int, params: Bundle?) = Unit
 }
 
 private fun encryptedPreferences(context: Context): SharedPreferences {
