@@ -1,5 +1,7 @@
 package ai.capri
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,9 +13,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,12 +33,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,16 +89,31 @@ class MainActivity : ComponentActivity() {
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun CapriScreen() {
-    var serverUrl by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
+    val context = LocalContext.current.applicationContext
+    val preferences = remember { encryptedPreferences(context) }
+    var userName by remember {
+        mutableStateOf(preferences.getString("user_name", "").orEmpty())
+    }
+    var serverUrl by remember {
+        mutableStateOf(preferences.getString("server_url", "").orEmpty())
+    }
+    var apiKey by remember {
+        mutableStateOf(preferences.getString("api_key", "").orEmpty())
+    }
     var message by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showNamePrompt by remember { mutableStateOf(userName.isBlank()) }
     val sessionId = remember { UUID.randomUUID().toString() }
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
                 "assistant",
-                "Канал открыт. Укажи адрес своего сервера и ключ — дальше разберёмся."
+                if (userName.isBlank()) {
+                    "Канал открыт. Сначала познакомимся?"
+                } else {
+                    "На связи, $userName. Канал открыт — что у нас сегодня?"
+                }
             )
         )
     }
@@ -98,74 +124,48 @@ fun CapriScreen() {
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF121222), Night, Color(0xFF100B18))))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
     ) {
         GlitchBackdrop()
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = { CyberHeader() }
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth().border(
-                        1.dp, Color(0x3345F3E2), RoundedCornerShape(18.dp)
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xDD111522))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "ПОДКЛЮЧЕНИЕ К УЗЛУ",
-                            color = Cyan,
-                            fontSize = 10.sp,
-                            letterSpacing = 2.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("http://адрес-ПК:8000") },
-                            label = { Text("Адрес сервера") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = cyberFieldColors()
-                        )
-                        OutlinedTextField(
-                            value = apiKey,
-                            onValueChange = { apiKey = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("Вставьте API-ключ") },
-                            label = { Text("Ключ доступа") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = cyberFieldColors()
-                        )
-                    }
+        if (showSettings) {
+            SettingsScreen(
+                userName = userName,
+                serverUrl = serverUrl,
+                apiKey = apiKey,
+                onBack = { showSettings = false },
+                onSave = { updatedName, updatedUrl, updatedKey ->
+                    preferences.edit()
+                        .putString("user_name", updatedName)
+                        .putString("server_url", updatedUrl)
+                        .putString("api_key", updatedKey)
+                        .apply()
+                    userName = updatedName
+                    serverUrl = updatedUrl
+                    apiKey = updatedKey
+                    showSettings = false
                 }
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CyberHeader(userName = userName, onSettings = { showSettings = true })
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    reverseLayout = false
                 ) {
-                    items(messages) { item -> MessageBubble(item) }
+                    items(messages) { item -> MessageBubble(item, userName) }
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color(0xEE111522))
                         .border(1.dp, Color(0x5545F3E2), RoundedCornerShape(18.dp))
@@ -230,6 +230,156 @@ fun CapriScreen() {
                 }
             }
         }
+
+        if (showNamePrompt) {
+            NamePromptDialog(
+                onSave = { name ->
+                    val normalizedName = name.trim()
+                    preferences.edit().putString("user_name", normalizedName).apply()
+                    userName = normalizedName
+                    messages[0] = ChatMessage(
+                        "assistant",
+                        "На связи, $normalizedName. Канал открыт — что у нас сегодня?"
+                    )
+                    showNamePrompt = false
+                }
+            )
+        }
+    }
+}
+
+private fun encryptedPreferences(context: Context): SharedPreferences {
+    val masterKey = MasterKey.Builder(context)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build()
+    return EncryptedSharedPreferences.create(
+        context,
+        "kapri_settings",
+        masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+}
+
+@Composable
+private fun NamePromptDialog(onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Как к тебе обращаться?", color = TextPrimary) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Твоё имя или ник") },
+                colors = cyberFieldColors()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onSave(name) }
+            ) {
+                Text("Продолжить", color = Cyan)
+            }
+        },
+        containerColor = Panel,
+        titleContentColor = TextPrimary,
+        textContentColor = TextMuted
+    )
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SettingsScreen(
+    userName: String,
+    serverUrl: String,
+    apiKey: String,
+    onBack: () -> Unit,
+    onSave: (String, String, String) -> Unit
+) {
+    var editedName by remember(userName) { mutableStateOf(userName) }
+    var editedUrl by remember(serverUrl) { mutableStateOf(serverUrl) }
+    var editedKey by remember(apiKey) { mutableStateOf(apiKey) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(64.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text("‹  ЧАТ", color = Cyan) }
+            Text(
+                "НАСТРОЙКИ",
+                modifier = Modifier.weight(1f),
+                color = TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+        }
+        Text(
+            "ПРОФИЛЬ И СОЕДИНЕНИЕ",
+            color = Magenta,
+            fontSize = 10.sp,
+            letterSpacing = 2.sp,
+            fontWeight = FontWeight.Bold
+        )
+        OutlinedTextField(
+            value = editedName,
+            onValueChange = { editedName = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Как к тебе обращаться") },
+            placeholder = { Text("Имя или ник") },
+            shape = RoundedCornerShape(12.dp),
+            colors = cyberFieldColors()
+        )
+        OutlinedTextField(
+            value = editedUrl,
+            onValueChange = { editedUrl = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Адрес сервера на ПК") },
+            placeholder = { Text("http://адрес-ПК:8000") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            shape = RoundedCornerShape(12.dp),
+            colors = cyberFieldColors()
+        )
+        OutlinedTextField(
+            value = editedKey,
+            onValueChange = { editedKey = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("API-ключ") },
+            placeholder = { Text("Вставьте ключ доступа") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            shape = RoundedCornerShape(12.dp),
+            colors = cyberFieldColors()
+        )
+        Text(
+            "Адрес, имя и ключ сохраняются на этом устройстве. Ключ хранится в зашифрованном виде.",
+            color = TextMuted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp
+        )
+        Button(
+            enabled = editedName.isNotBlank(),
+            onClick = { onSave(editedName.trim(), editedUrl.trim(), editedKey) },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Magenta)
+        ) {
+            Text("СОХРАНИТЬ", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
     }
 }
 
@@ -247,55 +397,62 @@ private fun cyberFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun CyberHeader() {
+private fun CyberHeader(userName: String, onSettings: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column {
+        Column(Modifier.weight(1f)) {
             Box {
                 Text(
-                    "KAPRI",
+                    "KAPRI AI",
                     modifier = Modifier.offset(x = 2.dp, y = 1.dp),
                     color = Magenta.copy(alpha = 0.75f),
-                    fontSize = 30.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 5.sp
+                    letterSpacing = 3.sp
                 )
                 Text(
-                    "KAPRI",
+                    "KAPRI AI",
                     color = TextPrimary,
-                    fontSize = 30.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 5.sp
+                    letterSpacing = 3.sp
                 )
             }
             Text(
-                "A I   //   ЛИЧНЫЙ КАНАЛ",
+                if (userName.isBlank()) "A I   //   ЛИЧНЫЙ КАНАЛ" else "НА СВЯЗИ, ${userName.uppercase()}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = TextMuted,
-                fontSize = 9.sp,
-                letterSpacing = 2.sp,
+                fontSize = 8.sp,
+                letterSpacing = 1.sp,
                 fontWeight = FontWeight.Bold
             )
         }
-        Row(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(Color(0x3322D6B2))
-                .border(1.dp, Color(0x8851E7C7), CircleShape)
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Cyan))
-            Text("ЛОКАЛЬНЫЙ РЕЖИМ", color = Cyan, fontSize = 9.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x3322D6B2))
+                    .border(1.dp, Color(0x8851E7C7), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Cyan))
+                Text("LOCAL", color = Cyan, fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = onSettings, modifier = Modifier.size(42.dp)) {
+                Text("⚙", color = Cyan, fontSize = 20.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun MessageBubble(item: ChatMessage) {
+private fun MessageBubble(item: ChatMessage, userName: String) {
     val isUser = item.role == "user"
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -321,7 +478,7 @@ private fun MessageBubble(item: ChatMessage) {
                 .padding(horizontal = 14.dp, vertical = 11.dp)
         ) {
             Text(
-                if (isUser) "ТЫ" else "KAPRI AI",
+                if (isUser) userName.ifBlank { "ПОЛЬЗОВАТЕЛЬ" }.uppercase() else "KAPRI AI",
                 color = if (isUser) Magenta else Cyan,
                 fontSize = 9.sp,
                 letterSpacing = 1.5.sp,
