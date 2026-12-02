@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun CapriScreen() {
     var serverUrl by remember { mutableStateOf("http://100.64.0.1:8000") }
     var apiKey by remember { mutableStateOf("") }
