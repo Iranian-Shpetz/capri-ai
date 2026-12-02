@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -29,6 +29,19 @@ class ChatResponse(BaseModel):
     session_id: str
 
 
+class ConversationSummary(BaseModel):
+    id: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class ConversationMessage(BaseModel):
+    role: str
+    content: str
+    created_at: str
+
+
 def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
     if settings.api_key and x_api_key != settings.api_key:
         raise HTTPException(status_code=401, detail="Invalid API key")
@@ -37,6 +50,46 @@ def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get(
+    "/api/conversations",
+    response_model=list[ConversationSummary],
+    dependencies=[Depends(require_api_key)],
+)
+async def list_conversations() -> list[dict[str, str]]:
+    return database.conversations()
+
+
+@app.post(
+    "/api/conversations",
+    response_model=ConversationSummary,
+    dependencies=[Depends(require_api_key)],
+)
+async def create_conversation() -> dict[str, str]:
+    return database.create_conversation()
+
+
+@app.get(
+    "/api/conversations/{conversation_id}/messages",
+    response_model=list[ConversationMessage],
+    dependencies=[Depends(require_api_key)],
+)
+async def get_conversation_messages(conversation_id: str) -> list[dict[str, str]]:
+    if not database.conversation_exists(conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return database.conversation_messages(conversation_id)
+
+
+@app.delete(
+    "/api/conversations/{conversation_id}",
+    status_code=204,
+    dependencies=[Depends(require_api_key)],
+)
+async def remove_conversation(conversation_id: str) -> Response:
+    if not database.delete_conversation(conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return Response(status_code=204)
 
 
 @app.post("/api/chat", response_model=ChatResponse, dependencies=[Depends(require_api_key)])

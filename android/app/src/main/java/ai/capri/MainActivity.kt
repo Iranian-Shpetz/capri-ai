@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,7 +71,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 private val Night = Color(0xFF090A12)
@@ -83,6 +83,13 @@ private val TextMuted = Color(0xFF858BA0)
 data class ChatMessage(val role: String, val text: String)
 data class ChatRequest(val message: String, val session_id: String)
 data class ChatResponse(val response: String, val session_id: String)
+data class ConversationSummary(
+    val id: String,
+    val title: String,
+    val created_at: String,
+    val updated_at: String
+)
+data class StoredMessage(val role: String, val content: String, val created_at: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,8 +136,16 @@ fun CapriScreen() {
     var message by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var showNamePrompt by remember { mutableStateOf(userName.isBlank()) }
-    val sessionId = remember { UUID.randomUUID().toString() }
+    var conversationId by remember {
+        mutableStateOf(preferences.getString("conversation_id", null))
+    }
+    val conversations = remember { mutableStateListOf<ConversationSummary>() }
+    var historyLoading by remember { mutableStateOf(false) }
+    var historyError by remember { mutableStateOf("") }
+    var initialHistoryLoadComplete by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<ConversationSummary?>(null) }
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
@@ -145,6 +160,57 @@ fun CapriScreen() {
     }
     val scope = rememberCoroutineScope()
     val gson = remember { Gson() }
+
+    LaunchedEffect(serverUrl, apiKey) {
+        if (serverUrl.isBlank()) return@LaunchedEffect
+        historyLoading = true
+        try {
+            val loaded = fetchConversations(serverUrl, apiKey, gson)
+            conversations.clear()
+            conversations.addAll(loaded)
+            val preferredId = preferences.getString("conversation_id", null)
+            val selected = loaded.firstOrNull { it.id == preferredId } ?: loaded.firstOrNull()
+            if (selected != null) {
+                conversationId = selected.id
+                preferences.edit().putString("conversation_id", selected.id).apply()
+                messages.clear()
+                messages.addAll(
+                    fetchConversationMessages(serverUrl, apiKey, selected.id, gson)
+                        .map { ChatMessage(it.role, it.content) }
+                )
+                if (messages.isEmpty()) {
+                    messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
+                }
+            } else {
+                val created = createConversation(serverUrl, apiKey, gson)
+                conversations.add(0, created)
+                conversationId = created.id
+                preferences.edit().putString("conversation_id", created.id).apply()
+            }
+            historyError = ""
+        } catch (error: Exception) {
+            historyError = error.message ?: "Не удалось загрузить историю."
+        } finally {
+            historyLoading = false
+            initialHistoryLoadComplete = true
+        }
+    }
+
+    LaunchedEffect(showHistory, serverUrl, apiKey, initialHistoryLoadComplete) {
+        if (!showHistory || serverUrl.isBlank() || !initialHistoryLoadComplete) {
+            return@LaunchedEffect
+        }
+        historyLoading = true
+        try {
+            conversations.clear()
+            conversations.addAll(fetchConversations(serverUrl, apiKey, gson))
+            historyError = ""
+        } catch (error: Exception) {
+            historyError = error.message ?: "Не удалось обновить историю."
+        } finally {
+            historyLoading = false
+        }
+    }
     var recording by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("") }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -182,7 +248,11 @@ fun CapriScreen() {
             messages += ChatMessage("user", text)
             scope.launch {
                 try {
-                    val answer = sendMessage(endpoint, key, sessionId, text, gson)
+                    val activeId = conversationId ?: createConversation(endpoint, key, gson).id.also {
+                        conversationId = it
+                        preferences.edit().putString("conversation_id", it).apply()
+                    }
+                    val answer = sendMessage(endpoint, key, activeId, text, gson)
                     messages += ChatMessage("assistant", answer)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -218,7 +288,75 @@ fun CapriScreen() {
             .imePadding()
     ) {
         GlitchBackdrop()
-        if (showSettings) {
+        if (showHistory) {
+            ConversationHistoryScreen(
+                conversations = conversations,
+                selectedId = conversationId,
+                loading = historyLoading,
+                error = historyError,
+                onBack = { showHistory = false },
+                onRefresh = {
+                    scope.launch {
+                        historyLoading = true
+                        try {
+                            conversations.clear()
+                            conversations.addAll(fetchConversations(serverUrl, apiKey, gson))
+                            historyError = ""
+                        } catch (error: Exception) {
+                            historyError = error.message ?: "Не удалось обновить историю."
+                        } finally {
+                            historyLoading = false
+                        }
+                    }
+                },
+                onNew = {
+                    scope.launch {
+                        historyLoading = true
+                        try {
+                            val created = createConversation(serverUrl, apiKey, gson)
+                            conversations.add(0, created)
+                            conversationId = created.id
+                            preferences.edit().putString("conversation_id", created.id).apply()
+                            messages.clear()
+                            messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
+                            historyError = ""
+                            showHistory = false
+                        } catch (error: Exception) {
+                            historyError = error.message ?: "Не удалось создать диалог."
+                        } finally {
+                            historyLoading = false
+                        }
+                    }
+                },
+                onOpen = { selected ->
+                    scope.launch {
+                        historyLoading = true
+                        try {
+                            val transcript = fetchConversationMessages(
+                                serverUrl,
+                                apiKey,
+                                selected.id,
+                                gson
+                            )
+                            conversationId = selected.id
+                            preferences.edit().putString("conversation_id", selected.id).apply()
+                            messages.clear()
+                            messages.addAll(transcript.map { ChatMessage(it.role, it.content) })
+                            if (messages.isEmpty()) {
+                                messages += ChatMessage("assistant", "Новый диалог. С чего начнём?")
+                            }
+                            historyError = ""
+                            showHistory = false
+                        } catch (error: Exception) {
+                            historyError = error.message ?: "Не удалось открыть диалог."
+                        } finally {
+                            historyLoading = false
+                        }
+                    }
+                },
+                onDelete = { pendingDelete = it }
+            )
+        } else if (showSettings) {
             SettingsScreen(
                 userName = userName,
                 serverUrl = serverUrl,
@@ -241,7 +379,11 @@ fun CapriScreen() {
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CyberHeader(userName = userName, onSettings = { showSettings = true })
+                CyberHeader(
+                    userName = userName,
+                    onHistory = { showHistory = true },
+                    onSettings = { showSettings = true }
+                )
 
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
@@ -337,6 +479,150 @@ fun CapriScreen() {
                     showNamePrompt = false
                 }
             )
+        }
+        pendingDelete?.let { target ->
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text("Удалить диалог?") },
+                text = { Text("«${target.title}» будет удалён с сервера и исчезнет на всех устройствах.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingDelete = null
+                            scope.launch {
+                                try {
+                                    deleteConversation(serverUrl, apiKey, target.id)
+                                    conversations.removeAll { it.id == target.id }
+                                    if (conversationId == target.id) {
+                                        conversationId = null
+                                        preferences.edit().remove("conversation_id").apply()
+                                        messages.clear()
+                                        messages += ChatMessage(
+                                            "assistant",
+                                            "Диалог удалён. Создай новый или выбери другой из истории."
+                                        )
+                                    }
+                                    historyError = ""
+                                } catch (error: Exception) {
+                                    historyError = error.message ?: "Не удалось удалить диалог."
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Удалить", color = Magenta)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDelete = null }) {
+                        Text("Отмена", color = TextMuted)
+                    }
+                },
+                containerColor = Panel
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConversationHistoryScreen(
+    conversations: List<ConversationSummary>,
+    selectedId: String?,
+    loading: Boolean,
+    error: String,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onNew: () -> Unit,
+    onOpen: (ConversationSummary) -> Unit,
+    onDelete: (ConversationSummary) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(62.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text("‹ ЧАТ", color = Cyan) }
+            Text(
+                "ИСТОРИЯ",
+                modifier = Modifier.weight(1f),
+                color = TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            IconButton(onClick = onRefresh, enabled = !loading) {
+                Text("↻", color = Cyan, fontSize = 21.sp)
+            }
+        }
+        Button(
+            onClick = onNew,
+            enabled = !loading,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Magenta)
+        ) {
+            Text("+  НОВЫЙ ДИАЛОГ", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+        if (error.isNotBlank()) {
+            Text(error, color = Color(0xFFFF9DAF), fontSize = 12.sp)
+        }
+        when {
+            loading -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Cyan)
+            }
+            conversations.isEmpty() -> Text(
+                "Сохранённых диалогов пока нет.",
+                color = TextMuted,
+                modifier = Modifier.padding(12.dp)
+            )
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(conversations, key = { it.id }) { conversation ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (conversation.id == selectedId) Color(0xFF211B2C)
+                                else Color(0xDD111522)
+                            )
+                            .border(
+                                1.dp,
+                                if (conversation.id == selectedId) Color(0x99FF3E9D)
+                                else Color(0x5545F3E2),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable(onClick = { onOpen(conversation) })
+                            .padding(start = 14.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(
+                                conversation.title.ifBlank { "Новый диалог" },
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "Обновлён ${conversation.updated_at.take(16)}",
+                                color = TextMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDelete(conversation) },
+                            enabled = !loading
+                        ) {
+                            Text("×", color = Magenta, fontSize = 23.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -677,7 +963,11 @@ private fun cyberFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun CyberHeader(userName: String, onSettings: () -> Unit) {
+private fun CyberHeader(
+    userName: String,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -712,6 +1002,9 @@ private fun CyberHeader(userName: String, onSettings: () -> Unit) {
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onHistory, modifier = Modifier.size(40.dp)) {
+                Text("☷", color = Cyan, fontSize = 20.sp)
+            }
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -840,5 +1133,78 @@ private suspend fun sendMessage(
         }
         val answer = gson.fromJson(responseBody, ChatResponse::class.java)?.response
         answer?.takeIf { it.isNotBlank() } ?: "Сервер вернул пустой ответ."
+    }
+}
+
+private suspend fun fetchConversations(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson
+): List<ConversationSummary> {
+    val body = conversationApiRequest(serverUrl, apiKey, "/api/conversations", "GET")
+    return gson.fromJson(body, Array<ConversationSummary>::class.java)?.toList().orEmpty()
+}
+
+private suspend fun createConversation(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson
+): ConversationSummary {
+    val body = conversationApiRequest(serverUrl, apiKey, "/api/conversations", "POST")
+    return gson.fromJson(body, ConversationSummary::class.java)
+        ?: error("Сервер вернул некорректный диалог.")
+}
+
+private suspend fun fetchConversationMessages(
+    serverUrl: String,
+    apiKey: String,
+    conversationId: String,
+    gson: Gson
+): List<StoredMessage> {
+    val body = conversationApiRequest(
+        serverUrl,
+        apiKey,
+        "/api/conversations/$conversationId/messages",
+        "GET"
+    )
+    return gson.fromJson(body, Array<StoredMessage>::class.java)?.toList().orEmpty()
+}
+
+private suspend fun deleteConversation(
+    serverUrl: String,
+    apiKey: String,
+    conversationId: String
+) {
+    conversationApiRequest(
+        serverUrl,
+        apiKey,
+        "/api/conversations/$conversationId",
+        "DELETE"
+    )
+}
+
+private suspend fun conversationApiRequest(
+    serverUrl: String,
+    apiKey: String,
+    path: String,
+    method: String
+): String = withContext(Dispatchers.IO) {
+    require(serverUrl.isNotBlank()) { "Сначала укажи адрес сервера в настройках." }
+    val builder = Request.Builder()
+        .url("${serverUrl.trimEnd('/')}$path")
+        .header("X-API-Key", apiKey)
+    when (method) {
+        "GET" -> builder.get()
+        "POST" -> builder.post(ByteArray(0).toRequestBody("application/json".toMediaType()))
+        "DELETE" -> builder.delete()
+        else -> error("Неподдерживаемый метод API.")
+    }
+
+    httpClient.newCall(builder.build()).execute().use { response ->
+        val responseBody = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw IllegalStateException("Сервер ответил ${response.code}: ${responseBody.take(400)}")
+        }
+        responseBody
     }
 }
