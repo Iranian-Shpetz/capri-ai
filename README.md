@@ -37,3 +37,11 @@ docker compose exec ollama ollama pull qwen2.5:14b
 
 Для внешнего доступа используйте Tailscale на ПК и смартфоне. Не открывайте порт
 8000 в интернет без API-ключа.
+
+## Клиенты
+
+- `desktop/` — WinUI 3 для Windows.
+- `android/` — Kotlin и Jetpack Compose для Android.
+
+Оба клиента отправляют API-ключ в заголовке `X-API-Key`. Значение задаётся в
+`API_KEY` бэкенда и хранится локально на каждом устройстве вне исходного кода.

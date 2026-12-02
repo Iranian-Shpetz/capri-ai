@@ -8,4 +8,9 @@ dist/
 node_modules/
 *.log
 *.egg-info/
+bin/
+obj/
+.gradle/
+build/
+local.properties
 
