@@ -163,12 +163,6 @@ fun CapriScreen() {
             voiceController.destroy()
         }
     }
-    voiceController.onResult = { recognizedText ->
-        val existingText = message.trim()
-        message = listOf(existingText, recognizedText).filter { it.isNotBlank() }.joinToString(" ")
-        recording = false
-        voiceStatus = ""
-    }
     voiceController.onError = { error ->
         recording = false
         voiceStatus = error
@@ -178,8 +172,8 @@ fun CapriScreen() {
         Manifest.permission.RECORD_AUDIO
     ) == PackageManager.PERMISSION_GRANTED
 
-    val submitMessage: () -> Unit = {
-        val text = message.trim()
+    val submitMessage: (String) -> Unit = { submittedText ->
+        val text = submittedText.trim()
         if (text.isNotBlank() && !sending) {
             val endpoint = serverUrl.trim()
             val key = apiKey.trim()
@@ -204,6 +198,16 @@ fun CapriScreen() {
                 }
             }
         }
+    }
+    voiceController.onResult = { recognizedText ->
+        val existingText = message.trim()
+        val textToSend = listOf(existingText, recognizedText.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        message = ""
+        recording = false
+        voiceStatus = ""
+        submitMessage(textToSend)
     }
 
     Box(
@@ -287,7 +291,7 @@ fun CapriScreen() {
                         HoldToTalkButton(
                             sending = sending,
                             recording = recording,
-                            onTap = submitMessage,
+                            onTap = { submitMessage(message) },
                             onHoldStart = {
                                 if (!hasAudioPermission) {
                                     voiceStatus = "Запрашиваю доступ к микрофону…"
