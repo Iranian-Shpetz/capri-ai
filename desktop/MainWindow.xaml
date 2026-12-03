@@ -15,7 +15,7 @@
           <Grid>
             <TextBlock
                 x:Name="HeaderGlitch"
-                Text="KAPRI AI"
+                Text="CAPRI AI"
                 Margin="3,2,0,0"
                 FontSize="28"
                 FontWeight="Black"
@@ -23,7 +23,7 @@
                 Foreground="{StaticResource Magenta}"
                 Opacity="0.8"/>
             <TextBlock
-                Text="KAPRI AI"
+                Text="CAPRI AI"
                 FontSize="28"
                 FontWeight="Black"
                 CharacterSpacing="200"

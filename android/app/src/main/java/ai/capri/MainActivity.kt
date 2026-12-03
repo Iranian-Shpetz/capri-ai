@@ -1136,7 +1136,7 @@ private fun CyberHeader(
         Column(Modifier.weight(1f)) {
             Box {
                 Text(
-                    "KAPRI AI",
+                    "CAPRI AI",
                     modifier = Modifier.offset(x = 2.dp, y = 1.dp),
                     color = Magenta.copy(alpha = 0.75f),
                     fontSize = 26.sp,
@@ -1144,7 +1144,7 @@ private fun CyberHeader(
                     letterSpacing = 3.sp
                 )
                 Text(
-                    "KAPRI AI",
+                    "CAPRI AI",
                     color = TextPrimary,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Black,
@@ -1228,7 +1228,7 @@ private fun MessageBubble(item: ChatMessage, userName: String) {
                     .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 Text(
-                    if (isUser) userName.ifBlank { "ПОЛЬЗОВАТЕЛЬ" }.uppercase() else "KAPRI AI",
+                    if (isUser) userName.ifBlank { "ПОЛЬЗОВАТЕЛЬ" }.uppercase() else "CAPRI AI",
                     color = if (isUser) Magenta else Cyan,
                     fontSize = 9.sp,
                     letterSpacing = 1.5.sp,

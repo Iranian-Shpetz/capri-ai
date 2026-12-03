@@ -564,7 +564,7 @@ public sealed partial class MainWindow : Window
         var content = new StackPanel { Spacing = 6 };
         content.Children.Add(new TextBlock
         {
-            Text = isUser ? _settings.Name.ToUpperInvariant() : "KAPRI AI",
+            Text = isUser ? _settings.Name.ToUpperInvariant() : "CAPRI AI",
             FontSize = 9,
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             CharacterSpacing = 140,
