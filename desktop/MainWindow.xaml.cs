@@ -92,7 +92,7 @@ public sealed partial class MainWindow : Window
         BackendStatusSweepCanvas.Children.Add(_backendStatusSweep);
         BackendStatusSweepCanvas.SizeChanged += (_, _) => UpdateBackendStatusSweepGeometry();
 
-        var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "kapri.ico");
+        var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "capri.ico");
         var windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(windowHandle);
         var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
@@ -187,7 +187,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowStatus($"Не удалось загрузить данные Kapri AI: {exception.Message}");
+            ShowStatus($"Не удалось загрузить данные Capri AI: {exception.Message}");
         }
     }
 

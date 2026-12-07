@@ -1,4 +1,4 @@
-# Android-клиент Капри
+# Android-клиент Capri AI
 
 Откройте папку `android/` в Android Studio, установите SDK 35 и дождитесь
 синхронизации Gradle.

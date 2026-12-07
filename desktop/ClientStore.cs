@@ -70,11 +70,17 @@ internal sealed class ClientStore
 
     public ClientStore()
     {
-        var directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kapri AI"
-        );
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var legacyDirectory = Path.Combine(localAppData, "Kapri AI");
+        var directory = Path.Combine(localAppData, "Capri AI");
         Directory.CreateDirectory(directory);
+        foreach (var fileName in new[] { "settings.json", "conversations.json" })
+        {
+            var oldPath = Path.Combine(legacyDirectory, fileName);
+            var newPath = Path.Combine(directory, fileName);
+            if (!File.Exists(newPath) && File.Exists(oldPath))
+                File.Move(oldPath, newPath);
+        }
         _settingsPath = Path.Combine(directory, "settings.json");
         _conversationsPath = Path.Combine(directory, "conversations.json");
     }
@@ -86,7 +92,7 @@ internal sealed class ClientStore
             _settings = JsonSerializer.Deserialize<ClientSettings>(
                 File.ReadAllText(_settingsPath),
                 JsonOptions
-            ) ?? throw new InvalidDataException("Файл настроек Kapri AI повреждён.");
+            ) ?? throw new InvalidDataException("Файл настроек Capri AI повреждён.");
         }
         return new ClientSettings
         {
@@ -125,7 +131,7 @@ internal sealed class ClientStore
         _conversations = JsonSerializer.Deserialize<Dictionary<string, LocalConversation>>(
             File.ReadAllText(_conversationsPath),
             JsonOptions
-        ) ?? throw new InvalidDataException("Локальная история Kapri AI повреждена.");
+        ) ?? throw new InvalidDataException("Локальная история Capri AI повреждена.");
 
         return _conversations.Values
             .Select(item => item.Summary)
@@ -255,7 +261,7 @@ internal sealed class ClientStore
                 var succeeded = protect
                     ? CryptProtectData(
                         ref inputBlob,
-                        "Kapri AI API key",
+                        "Capri AI API key",
                         IntPtr.Zero,
                         IntPtr.Zero,
                         IntPtr.Zero,

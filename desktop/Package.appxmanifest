@@ -9,7 +9,7 @@
       Publisher="CN=Iranian Shpetz"
       Version="1.0.0.0"/>
   <Properties>
-    <DisplayName>Kapri AI</DisplayName>
+    <DisplayName>Capri AI</DisplayName>
     <PublisherDisplayName>Iranian Shpetz</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -28,7 +28,7 @@
         Executable="$targetnametoken$.exe"
         EntryPoint="$targetentrypoint$">
       <uap:VisualElements
-          DisplayName="Kapri AI"
+          DisplayName="Capri AI"
           Description="Локальный AI-компаньон"
           BackgroundColor="#090A12"
           Square150x150Logo="Assets\Square150x150Logo.png"

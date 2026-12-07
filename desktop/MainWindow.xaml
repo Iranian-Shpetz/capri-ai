@@ -2,7 +2,7 @@
     x:Class="Capri.Windows.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Kapri AI">
+    Title="Capri AI">
   <Grid Background="{StaticResource AppBackground}" RowDefinitions="Auto,*">
     <Border
         Grid.Row="0"
