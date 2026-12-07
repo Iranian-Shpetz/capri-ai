@@ -4,9 +4,11 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -35,6 +37,10 @@ public sealed partial class MainWindow : Window
     {
         PropertyNameCaseInsensitive = true
     };
+    private static readonly Regex MessageLinkPattern = new(
+        @"\[(?<label>[^\]\r\n]+)\]\((?<markdownUrl>https?://[^)\s]+)\)|(?<url>https?://[^\s<>()]+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled
+    );
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private readonly ClientStore _store = new();
@@ -599,14 +605,15 @@ public sealed partial class MainWindow : Window
             CharacterSpacing = 140,
             Foreground = GetBrush(isUser ? "Magenta" : "Cyan")
         });
-        content.Children.Add(new TextBlock
+        var messageText = new TextBlock
         {
-            Text = message.Content,
             FontSize = 14,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             Foreground = GetBrush("PrimaryText")
-        });
+        };
+        AddMessageText(messageText, message.Content);
+        content.Children.Add(messageText);
 
         var bubble = new Border
         {
@@ -657,6 +664,53 @@ public sealed partial class MainWindow : Window
         Storyboard.SetTargetProperty(stutter, "X");
         storyboard.Children.Add(stutter);
         storyboard.Begin();
+    }
+
+    private static void AddMessageText(TextBlock textBlock, string text)
+    {
+        var offset = 0;
+        foreach (Match match in MessageLinkPattern.Matches(text))
+        {
+            AddPlainTextInlines(textBlock, text[offset..match.Index]);
+            var rawUrl = match.Groups["markdownUrl"].Success
+                ? match.Groups["markdownUrl"].Value
+                : match.Groups["url"].Value;
+            var url = rawUrl.TrimEnd('.', ',', '!', '?', ':', ';');
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+                || string.IsNullOrWhiteSpace(uri.Host))
+            {
+                AddPlainTextInlines(textBlock, match.Value);
+                offset = match.Index + match.Length;
+                continue;
+            }
+
+            var label = match.Groups["label"].Success
+                ? match.Groups["label"].Value
+                : url;
+            var hyperlink = new Hyperlink
+            {
+                NavigateUri = uri,
+                Foreground = GetBrush("Cyan")
+            };
+            hyperlink.Inlines.Add(new Run { Text = label });
+            textBlock.Inlines.Add(hyperlink);
+            AddPlainTextInlines(textBlock, rawUrl[url.Length..]);
+            offset = match.Index + match.Length;
+        }
+
+        AddPlainTextInlines(textBlock, text[offset..]);
+    }
+
+    private static void AddPlainTextInlines(TextBlock textBlock, string text)
+    {
+        var lines = text.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (index > 0) textBlock.Inlines.Add(new LineBreak());
+            var line = lines[index].TrimEnd('\r');
+            if (line.Length > 0) textBlock.Inlines.Add(new Run { Text = line });
+        }
     }
 
     private void LoadCachedConversations()

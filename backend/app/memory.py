@@ -29,6 +29,54 @@ FORGET_REQUEST_PATTERN = re.compile(
 )
 
 
+def format_memory_fact_for_prompt(fact: str) -> str:
+    fact = fact.strip()
+
+    match = re.match(
+        r"^мне\s+((?:(?:очень|особенно)\s+)?)(не\s+)?(нравится|нравятся)\s+",
+        fact,
+        re.IGNORECASE,
+    )
+    if match:
+        return (
+            f"Пользователю {match.group(1)}{match.group(2) or ''}"
+            f"{match.group(3).lower()} {fact[match.end():]}"
+        )
+
+    match = re.match(r"^я\s+((?:(?:очень|особенно)\s+)?)(не\s+)?", fact, re.IGNORECASE)
+    if match:
+        verb_match = re.match(
+            r"(люблю|обожаю|предпочитаю|увлекаюсь|работаю|живу)\s+",
+            fact[match.end():],
+            re.IGNORECASE,
+        )
+        if verb_match:
+            third_person_verbs = {
+                "люблю": "любит",
+                "обожаю": "обожает",
+                "предпочитаю": "предпочитает",
+                "увлекаюсь": "увлекается",
+                "работаю": "работает",
+                "живу": "живёт",
+            }
+            verb = third_person_verbs[verb_match.group(1).lower()]
+            rest = fact[match.end() + verb_match.end():]
+            return (
+                f"Пользователь {match.group(1)}{match.group(2) or ''}"
+                f"{verb} {rest}"
+            )
+
+    match = re.match(r"^меня\s+зовут\s+", fact, re.IGNORECASE)
+    if match:
+        return f"Пользователя зовут {fact[match.end():]}"
+
+    match = re.match(r"^у\s+меня\s+есть\s+", fact, re.IGNORECASE)
+    if match:
+        return f"У пользователя есть {fact[match.end():]}"
+
+    return fact
+
+
 def extract_memories(message: str) -> list[str]:
     if SENSITIVE_CONTENT_PATTERN.search(message):
         return []

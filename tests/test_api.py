@@ -58,8 +58,43 @@ def test_chat_includes_client_local_time_in_model_context(client, monkeypatch):
     system_prompt = captured_payload["messages"][0]["content"]
     assert "07.12.2026 11:22 (UTC+03:00)" in system_prompt
     assert f"{main.settings.ollama_model} через Ollama" in system_prompt
-    assert "только в женском роде" in system_prompt
+    assert "Всегда говори о себе в женском роде" in system_prompt
     assert "Переименование диалога из сообщения пока не поддерживается" in system_prompt
+
+
+def test_chat_corrects_masculine_first_person_forms(client, monkeypatch):
+    class MockAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "content": "Вот ссылки, которые я нашёл. Я уже готов помочь, хотя я не уверен."
+                    }
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", MockAsyncClient)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "Ищи давай", "session_id": "feminine-voice-test"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == (
+        "Вот ссылки, которые я нашла. Я уже готова помочь, хотя я не уверена."
+    )
 
 
 def test_current_time_question_returns_device_time_without_calling_model(client, monkeypatch):
@@ -376,8 +411,54 @@ def test_long_term_memory_is_shared_across_conversations_and_clients(client, mon
     )
 
     assert first.status_code == second.status_code == other_profile.status_code == 200
-    assert "- Мне нравится зелёный чай" in captured_payloads[1]["messages"][0]["content"]
-    assert "- Мне нравится зелёный чай" in captured_payloads[2]["messages"][0]["content"]
+    assert "- Пользователю нравится зелёный чай" in captured_payloads[1]["messages"][0]["content"]
+    assert "- Пользователю нравится зелёный чай" in captured_payloads[2]["messages"][0]["content"]
+
+
+def test_memory_context_keeps_user_preferences_and_responsibilities_about_the_user(
+    client,
+    monkeypatch,
+):
+    captured_payload = {}
+
+    class MockAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            captured_payload.update(json)
+            return httpx.Response(
+                200,
+                json={"message": {"content": "Поняла."}},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", MockAsyncClient)
+    main.database.add_memories(
+        [
+            "Мне особенно нравятся EDM и Phonk",
+            "Я люблю концерты",
+            "У меня есть задача помочь отделу маркетинга",
+        ]
+    )
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "Что ты обо мне помнишь?", "session_id": "memory-attribution"},
+    )
+
+    assert response.status_code == 200
+    system_prompt = captured_payload["messages"][0]["content"]
+    assert "- Пользователю особенно нравятся EDM и Phonk" in system_prompt
+    assert "- Пользователь любит концерты" in system_prompt
+    assert "- У пользователя есть задача помочь отделу маркетинга" in system_prompt
+    assert "Все факты ниже описывают пользователя, не тебя" in system_prompt
 
 
 def test_user_can_forget_a_saved_memory_without_calling_the_model(client, monkeypatch):

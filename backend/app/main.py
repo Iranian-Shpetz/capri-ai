@@ -17,7 +17,7 @@ from .memory import (
     is_forget_all_request,
     is_forget_request,
 )
-from .personality import build_system_prompt
+from .personality import build_system_prompt, enforce_feminine_self_reference
 from .search import WebSearchError, web_search
 
 settings = Settings()
@@ -356,6 +356,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
             answer = f"{answer}\n\nИсточники:\n{sources}"
         answer = re.sub(r"\[[^\]]+\]\((https?://[^)\s]+)\)", r"\1", answer)
 
+    answer = enforce_feminine_self_reference(answer)
     database.add_message(request.session_id, "assistant", answer)
     return ChatResponse(response=answer, session_id=request.session_id)
 

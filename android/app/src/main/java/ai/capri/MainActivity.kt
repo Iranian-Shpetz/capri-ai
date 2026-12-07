@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -53,14 +54,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
@@ -93,6 +101,10 @@ private val Cyan = Color(0xFF45F3E2)
 private val TextPrimary = Color(0xFFF4F4FA)
 private val TextMuted = Color(0xFF858BA0)
 private const val BackendHealthCheckIntervalMs = 30_000L
+private val messageLinkPattern = Regex(
+    """\[([^\]\r\n]+)\]\((https?://[^)\s]+)\)|(https?://[^\s<>()]+)""",
+    RegexOption.IGNORE_CASE
+)
 
 data class ChatMessage(val role: String, val text: String)
 data class ChatRequest(val message: String, val session_id: String)
@@ -1272,10 +1284,46 @@ private fun MessageBubble(item: ChatMessage, userName: String) {
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(5.dp))
-                Text(item.text, color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                val uriHandler = LocalUriHandler.current
+                val linkedText = remember(item.text, uriHandler) {
+                    linkifyMessage(item.text) { uriHandler.openUri(it) }
+                }
+                Text(linkedText, color = TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
             }
         }
     }
+}
+
+private fun linkifyMessage(text: String, openUrl: (String) -> Unit) = buildAnnotatedString {
+    var offset = 0
+    messageLinkPattern.findAll(text).forEach { match ->
+        append(text.substring(offset, match.range.first))
+        val rawUrl = match.groups[2]?.value ?: match.groups[3]?.value.orEmpty()
+        val url = rawUrl.trimEnd('.', ',', '!', '?', ':', ';')
+        val uri = Uri.parse(url)
+        if (uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+            val label = match.groups[1]?.value ?: url
+            withLink(
+                LinkAnnotation.Url(
+                    url = url,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = Cyan,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    ),
+                    linkInteractionListener = { openUrl(url) }
+                )
+            ) {
+                append(label)
+            }
+            append(rawUrl.substring(url.length))
+        } else {
+            append(match.value)
+        }
+        offset = match.range.last + 1
+    }
+    append(text.substring(offset))
 }
 
 @Composable
