@@ -74,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -91,6 +92,7 @@ private val Magenta = Color(0xFFFF3E9D)
 private val Cyan = Color(0xFF45F3E2)
 private val TextPrimary = Color(0xFFF4F4FA)
 private val TextMuted = Color(0xFF858BA0)
+private const val BackendHealthCheckIntervalMs = 30_000L
 
 data class ChatMessage(val role: String, val text: String)
 data class ChatRequest(val message: String, val session_id: String)
@@ -102,6 +104,7 @@ data class ConversationSummary(
     val updated_at: String
 )
 data class StoredMessage(val role: String, val content: String, val created_at: String)
+private data class HealthResponse(val status: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -270,6 +273,24 @@ fun CapriScreen() {
         } finally {
             historyLoading = false
             initialHistoryLoadComplete = true
+        }
+    }
+
+    LaunchedEffect(serverUrl, apiKey) {
+        if (serverUrl.isBlank()) {
+            backendConnected = false
+            return@LaunchedEffect
+        }
+
+        while (true) {
+            backendConnected = try {
+                checkBackendHealth(serverUrl, apiKey, gson)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            delay(BackendHealthCheckIntervalMs)
         }
     }
 
@@ -1348,6 +1369,26 @@ private val httpClient: OkHttpClient = OkHttpClient.Builder()
     .readTimeout(300, TimeUnit.SECONDS)
     .writeTimeout(30, TimeUnit.SECONDS)
     .build()
+
+private suspend fun checkBackendHealth(
+    serverUrl: String,
+    apiKey: String,
+    gson: Gson
+): Boolean = withContext(Dispatchers.IO) {
+    val request = Request.Builder()
+        .url("${serverUrl.trimEnd('/')}/api/health")
+        .header("X-API-Key", apiKey)
+        .get()
+        .build()
+    val call = httpClient.newCall(request)
+    call.timeout().timeout(5, TimeUnit.SECONDS)
+
+    call.execute().use { response ->
+        if (!response.isSuccessful) return@withContext false
+        val health = gson.fromJson(response.body?.string().orEmpty(), HealthResponse::class.java)
+        health?.status == "ok"
+    }
+}
 
 private suspend fun cacheConversationTranscripts(
     serverUrl: String,

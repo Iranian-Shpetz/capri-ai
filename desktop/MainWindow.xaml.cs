@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private const string SendOnlyComposerHint = "НАЖМИ — ОТПРАВИТЬ";
     private const string VoiceComposerHint =
         "НАЖМИ — ОТПРАВИТЬ · УДЕРЖИВАЙ — ГОВОРИТЬ · СВАЙП ВВЕРХ — ОТМЕНА";
+    private static readonly TimeSpan BackendHealthCheckInterval = TimeSpan.FromSeconds(30);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -57,7 +58,9 @@ public sealed partial class MainWindow : Window
     private readonly StringBuilder _recognizedText = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _glitchTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _voiceHoldTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _backendHealthTimer;
     private readonly Stopwatch _glitchClock = Stopwatch.StartNew();
+    private bool _backendHealthCheckInProgress;
 
     private static readonly (double Milliseconds, double Value)[] GlitchKeyframes =
     [
@@ -113,6 +116,13 @@ public sealed partial class MainWindow : Window
             ComposerHint.Foreground = GetBrush("Magenta");
             _voiceStartTask = StartVoiceRecognitionAsync();
         };
+        _backendHealthTimer = Microsoft.UI.Dispatching.DispatcherQueue
+            .GetForCurrentThread()
+            .CreateTimer();
+        _backendHealthTimer.Interval = BackendHealthCheckInterval;
+        _backendHealthTimer.IsRepeating = true;
+        _backendHealthTimer.Tick += async (_, _) => await CheckBackendHealthAsync();
+        _backendHealthTimer.Start();
         GlitchCanvas.SizeChanged += (_, _) =>
         {
             UpdateGlitchLayout();
@@ -677,6 +687,52 @@ public sealed partial class MainWindow : Window
         BackendStatusText.Foreground = color;
         BackendStatusDot.Fill = color;
         BackendStatusBadge.BorderBrush = GetBrush(connected ? "Cyan" : "PanelBorder");
+    }
+
+    private async Task CheckBackendHealthAsync()
+    {
+        if (_backendHealthCheckInProgress) return;
+        _backendHealthCheckInProgress = true;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_settings.ServerUrl))
+            {
+                SetBackendConnected(false);
+                return;
+            }
+
+            var serverUrl = _settings.ServerUrl;
+            using var request = CreateRequest(HttpMethod.Get, "/api/health");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var response = await _http.SendAsync(request, timeout.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                SetBackendConnected(false);
+                return;
+            }
+
+            var body = await response.Content.ReadAsStringAsync(timeout.Token);
+            using var document = JsonDocument.Parse(body);
+            var healthy = document.RootElement.TryGetProperty("status", out var status)
+                && status.GetString() == "ok";
+            if (string.Equals(serverUrl, _settings.ServerUrl, StringComparison.Ordinal))
+                SetBackendConnected(healthy);
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException
+                or OperationCanceledException
+                or UriFormatException
+                or JsonException
+                or IOException
+                or InvalidOperationException)
+        {
+            SetBackendConnected(false);
+        }
+        finally
+        {
+            _backendHealthCheckInProgress = false;
+        }
     }
 
     private void ShowStatus(string message)

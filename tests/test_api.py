@@ -11,6 +11,7 @@ from backend.app.db import Database
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "database", Database(str(tmp_path / "test.db")))
+    monkeypatch.setattr(main.settings, "api_key", "")
     with TestClient(main.app) as test_client:
         yield test_client
 
@@ -54,7 +55,11 @@ def test_chat_includes_client_local_time_in_model_context(client, monkeypatch):
     )
 
     assert response.status_code == 200
-    assert "07.12.2026 11:22 (UTC+03:00)" in captured_payload["messages"][0]["content"]
+    system_prompt = captured_payload["messages"][0]["content"]
+    assert "07.12.2026 11:22 (UTC+03:00)" in system_prompt
+    assert f"{main.settings.ollama_model} через Ollama" in system_prompt
+    assert "только в женском роде" in system_prompt
+    assert "Переименование диалога из сообщения пока не поддерживается" in system_prompt
 
 
 def test_current_time_question_returns_device_time_without_calling_model(client, monkeypatch):
