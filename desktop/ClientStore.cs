@@ -88,7 +88,6 @@ internal sealed class ClientStore
                 JsonOptions
             ) ?? throw new InvalidDataException("Файл настроек Kapri AI повреждён.");
         }
-
         return new ClientSettings
         {
             Name = _settings.Name,

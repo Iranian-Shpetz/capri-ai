@@ -162,6 +162,7 @@ fun CapriScreen() {
     var historyError by remember { mutableStateOf("") }
     var initialHistoryLoadComplete by remember { mutableStateOf(false) }
     var offlineMode by remember { mutableStateOf(false) }
+    var backendConnected by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ConversationSummary?>(null) }
     val messages = remember {
         mutableStateListOf(
@@ -198,6 +199,7 @@ fun CapriScreen() {
         }
 
         if (serverUrl.isBlank()) {
+            backendConnected = false
             offlineMode = cachedSelected != null
             if (cachedSelected != null) {
                 historyError = "Сервер не настроен. Показаны сохранённые на устройстве диалоги."
@@ -207,6 +209,7 @@ fun CapriScreen() {
         }
 
         historyLoading = true
+        backendConnected = false
         try {
             val loaded = refreshAndCacheConversations(
                 serverUrl,
@@ -241,10 +244,12 @@ fun CapriScreen() {
                 preferences.edit().putString("conversation_id", created.id).apply()
             }
             offlineMode = false
+            backendConnected = true
             historyError = ""
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            backendConnected = false
             if (cachedSelected != null) {
                 conversationId = cachedSelected.id
                 preferences.edit().putString("conversation_id", cachedSelected.id).apply()
@@ -354,10 +359,12 @@ fun CapriScreen() {
                     }
                     messages += ChatMessage("assistant", answer)
                     offlineMode = false
+                    backendConnected = true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     offlineMode = true
+                    backendConnected = false
                     val detail = error.message?.takeIf { it.isNotBlank() }
                         ?: error.javaClass.simpleName
                     messages += ChatMessage(
@@ -526,6 +533,7 @@ fun CapriScreen() {
             ) {
                 CyberHeader(
                     userName = userName,
+                    backendConnected = backendConnected,
                     onHistory = { showHistory = true },
                     onSettings = { showSettings = true }
                 )
@@ -1125,9 +1133,11 @@ private fun cyberFieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 private fun CyberHeader(
     userName: String,
+    backendConnected: Boolean,
     onHistory: () -> Unit,
     onSettings: () -> Unit
 ) {
+    val connectionColor = if (backendConnected) Cyan else TextMuted
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1168,14 +1178,20 @@ private fun CyberHeader(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color(0x3322D6B2))
-                    .border(1.dp, Color(0x8851E7C7), CircleShape)
+                    .background(connectionColor.copy(alpha = 0.2f))
+                    .border(1.dp, connectionColor.copy(alpha = 0.55f), CircleShape)
                     .padding(horizontal = 9.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Cyan))
-                Text("LOCAL", color = Cyan, fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(6.dp).clip(CircleShape).background(connectionColor))
+                Text(
+                    if (backendConnected) "BACKEND" else "LOCAL",
+                    color = connectionColor,
+                    fontSize = 8.sp,
+                    letterSpacing = 1.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
             IconButton(onClick = onSettings, modifier = Modifier.size(42.dp)) {
                 Text("⚙", color = Cyan, fontSize = 20.sp)

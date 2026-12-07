@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
     private bool _voiceCanceled;
     private bool _voiceGestureMoved;
     private bool _voiceHoldStarted;
+    private bool _suppressNextVoiceClick;
     private double _voiceLastY;
     private double _voiceVerticalTravel;
     private Point _voiceStartPoint;
@@ -234,9 +235,14 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception exception)
             {
+                SetBackendConnected(false);
                 ShowStatus($"Настройки сохранены, но сервер недоступен: {exception.Message}");
                 return;
             }
+        }
+        else
+        {
+            SetBackendConnected(false);
         }
 
         ShowStatus("Настройки сохранены на этом компьютере.");
@@ -304,24 +310,33 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshConversationsAsync()
     {
-        using var request = CreateRequest(HttpMethod.Get, "/api/conversations");
-        using var response = await _http.SendAsync(request);
-        var body = await ReadResponseBodyAsync(response);
-        var loaded = JsonSerializer.Deserialize<List<ConversationSummary>>(body, JsonOptions) ?? [];
-        _store.ReplaceConversations(loaded);
-        UpdateConversationList(loaded);
-
-        var selected = loaded.FirstOrDefault(item => item.Id == _conversationId)
-            ?? loaded.FirstOrDefault();
-        if (selected is null)
+        try
         {
-            _conversationId = null;
-            RenderMessages([]);
-            return;
-        }
+            using var request = CreateRequest(HttpMethod.Get, "/api/conversations");
+            using var response = await _http.SendAsync(request);
+            var body = await ReadResponseBodyAsync(response);
+            var loaded = JsonSerializer.Deserialize<List<ConversationSummary>>(body, JsonOptions) ?? [];
+            SetBackendConnected(true);
+            _store.ReplaceConversations(loaded);
+            UpdateConversationList(loaded);
 
-        _conversationId = selected.Id;
-        await LoadConversationMessagesAsync(selected.Id);
+            var selected = loaded.FirstOrDefault(item => item.Id == _conversationId)
+                ?? loaded.FirstOrDefault();
+            if (selected is null)
+            {
+                _conversationId = null;
+                RenderMessages([]);
+                return;
+            }
+
+            _conversationId = selected.Id;
+            await LoadConversationMessagesAsync(selected.Id);
+        }
+        catch
+        {
+            SetBackendConnected(false);
+            throw;
+        }
     }
 
     private void UpdateConversationList(IEnumerable<ConversationSummary> conversations)
@@ -415,6 +430,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            SetBackendConnected(false);
             var cached = _store.LoadMessages(conversationId);
             if (cached.Count == 0) throw;
             RenderMessages(cached);
@@ -483,7 +499,8 @@ public sealed partial class MainWindow : Window
             request.Content = JsonContent.Create(new
             {
                 message = text,
-                session_id = conversationId
+                session_id = conversationId,
+                client_time = DateTimeOffset.Now
             });
 
             using var response = await _http.SendAsync(request);
@@ -493,12 +510,14 @@ public sealed partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(answer))
                 throw new InvalidOperationException("Сервер вернул пустой ответ.");
 
+            SetBackendConnected(true);
             _store.AddMessage(conversationId, "assistant", answer);
             RenderMessages(_store.LoadMessages(conversationId));
             await RefreshConversationsAsync();
         }
         catch (Exception exception)
         {
+            SetBackendConnected(false);
             ShowStatus($"Не удалось отправить сообщение: {exception.Message}");
         }
         finally
@@ -581,7 +600,7 @@ public sealed partial class MainWindow : Window
 
         var bubble = new Border
         {
-            MaxWidth = 780,
+            MaxWidth = 1000,
             Padding = new Thickness(16, 12, 16, 12),
             CornerRadius = new CornerRadius(14),
             BorderThickness = new Thickness(2),
@@ -651,6 +670,15 @@ public sealed partial class MainWindow : Window
             : $"НА СВЯЗИ, {_settings.Name.ToUpperInvariant()}";
     }
 
+    private void SetBackendConnected(bool connected)
+    {
+        BackendStatusText.Text = connected ? "BACKEND" : "LOCAL";
+        var color = GetBrush(connected ? "Cyan" : "MutedText");
+        BackendStatusText.Foreground = color;
+        BackendStatusDot.Fill = color;
+        BackendStatusBadge.BorderBrush = GetBrush(connected ? "Cyan" : "PanelBorder");
+    }
+
     private void ShowStatus(string message)
     {
         StatusText.Text = message;
@@ -694,6 +722,7 @@ public sealed partial class MainWindow : Window
     private void VoicePointerPressed(object sender, PointerRoutedEventArgs args)
     {
         if (_voicePointerDown || !VoiceButton.IsEnabled) return;
+        _suppressNextVoiceClick = false;
         _voicePointerDown = true;
         _voiceCanceled = false;
         _voiceGestureMoved = false;
@@ -702,8 +731,18 @@ public sealed partial class MainWindow : Window
         _recognizedText.Clear();
         _voiceStartPoint = args.GetCurrentPoint(VoiceButton).Position;
         _voiceLastY = _voiceStartPoint.Y;
-        VoiceButton.CapturePointer(args.Pointer);
         if (VoiceInputAvailable) _voiceHoldTimer.Start();
+    }
+
+    private async void VoiceButtonClick(object sender, RoutedEventArgs args)
+    {
+        if (_suppressNextVoiceClick)
+        {
+            _suppressNextVoiceClick = false;
+            return;
+        }
+
+        await SendMessageAsync();
     }
 
     private void VoicePointerMoved(object sender, PointerRoutedEventArgs args)
@@ -736,13 +775,13 @@ public sealed partial class MainWindow : Window
     {
         _voicePointerDown = false;
         _voiceHoldTimer.Stop();
-        VoiceButton.ReleasePointerCapture(args.Pointer);
         try
         {
             if (_voiceHoldStarted)
+            {
+                _suppressNextVoiceClick = true;
                 await FinishVoiceRecognitionAsync();
-            else if (!_voiceGestureMoved)
-                await SendMessageAsync();
+            }
         }
         finally
         {

@@ -3,6 +3,9 @@ from pathlib import Path
 from uuid import uuid4
 
 
+SHARED_MEMORY_PROFILE_ID = "shared"
+
+
 class Database:
     def __init__(self, path: str) -> None:
         self.path = Path(path)
@@ -39,6 +42,32 @@ class Database:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    profile_id TEXT NOT NULL,
+                    fact TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(profile_id, fact)
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_profile ON user_memories(profile_id, id)"
+            )
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO user_memories(profile_id, fact, created_at)
+                SELECT ?, fact, created_at
+                FROM user_memories
+                """,
+                (SHARED_MEMORY_PROFILE_ID,),
+            )
+            connection.execute(
+                "DELETE FROM user_memories WHERE profile_id != ?",
+                (SHARED_MEMORY_PROFILE_ID,),
             )
             connection.execute(
                 """
@@ -156,3 +185,67 @@ class Database:
                 (session_id, limit),
             ).fetchall()
         return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+    def memories(self, limit: int = 50) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT fact
+                FROM user_memories
+                WHERE profile_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (SHARED_MEMORY_PROFILE_ID, limit),
+            ).fetchall()
+        return [row["fact"] for row in reversed(rows)]
+
+    def add_memories(self, facts: list[str]) -> None:
+        if not facts:
+            return
+        with self._connect() as connection:
+            connection.executemany(
+                "INSERT OR IGNORE INTO user_memories(profile_id, fact) VALUES (?, ?)",
+                [(SHARED_MEMORY_PROFILE_ID, fact) for fact in facts],
+            )
+            connection.execute(
+                """
+                DELETE FROM user_memories
+                WHERE profile_id = ?
+                  AND id NOT IN (
+                      SELECT id FROM user_memories
+                      WHERE profile_id = ?
+                      ORDER BY id DESC
+                      LIMIT 100
+                  )
+                """,
+                (SHARED_MEMORY_PROFILE_ID, SHARED_MEMORY_PROFILE_ID),
+            )
+
+    def delete_memories(self, facts: list[str] | None = None) -> int:
+        with self._connect() as connection:
+            if facts is None:
+                cursor = connection.execute(
+                    "DELETE FROM user_memories WHERE profile_id = ?",
+                    (SHARED_MEMORY_PROFILE_ID,),
+                )
+                return cursor.rowcount
+
+            rows = connection.execute(
+                "SELECT id, fact FROM user_memories WHERE profile_id = ?",
+                (SHARED_MEMORY_PROFILE_ID,),
+            ).fetchall()
+            fact_keys = {fact.casefold() for fact in facts}
+            ids = [
+                row["id"]
+                for row in rows
+                if row["fact"].casefold() in fact_keys
+            ]
+            if not ids:
+                return 0
+            placeholders = ",".join("?" for _ in ids)
+            cursor = connection.execute(
+                f"DELETE FROM user_memories WHERE profile_id = ? AND id IN ({placeholders})",
+                [SHARED_MEMORY_PROFILE_ID, *ids],
+            )
+            return cursor.rowcount
