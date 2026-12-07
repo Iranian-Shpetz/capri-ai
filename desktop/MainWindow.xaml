@@ -37,14 +37,15 @@
               Foreground="{StaticResource MutedText}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Border
-              x:Name="BackendStatusBadge"
-              Background="{StaticResource PanelBackground}"
-              BorderBrush="{StaticResource PanelBorder}"
-              BorderThickness="2"
-              CornerRadius="16"
-              Padding="12,7">
-            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+          <Grid>
+            <Border
+                x:Name="BackendStatusBadge"
+                Background="{StaticResource PanelBackground}"
+                BorderBrush="{StaticResource PanelBorder}"
+                BorderThickness="2"
+                CornerRadius="16"
+                Padding="12,7">
+              <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                 <Ellipse
                     x:Name="BackendStatusDot"
                     Width="7"
@@ -58,8 +59,12 @@
                     CharacterSpacing="100"
                     Foreground="{StaticResource MutedText}"
                   VerticalAlignment="Center"/>
-            </StackPanel>
-          </Border>
+              </StackPanel>
+            </Border>
+            <Canvas
+                x:Name="BackendStatusSweepCanvas"
+                IsHitTestVisible="False"/>
+          </Grid>
           <Button Content="ЧАТ" Click="ShowChat" Style="{StaticResource NavigationButton}"/>
           <Button Content="ИСТОРИЯ" Click="ShowHistory" Style="{StaticResource NavigationButton}"/>
           <Button Content="⚙  НАСТРОЙКИ" Click="ShowSettings" Style="{StaticResource NavigationButton}"/>

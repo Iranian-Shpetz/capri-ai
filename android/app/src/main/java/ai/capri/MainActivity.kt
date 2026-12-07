@@ -46,11 +46,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1208,28 +1211,67 @@ private fun CyberHeader(
             IconButton(onClick = onHistory, modifier = Modifier.size(40.dp)) {
                 Text("☷", color = Cyan, fontSize = 20.sp)
             }
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(connectionColor.copy(alpha = 0.2f))
-                    .border(1.dp, connectionColor.copy(alpha = 0.55f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(connectionColor))
-                Text(
-                    if (backendConnected) "BACKEND" else "LOCAL",
-                    color = connectionColor,
-                    fontSize = 8.sp,
-                    letterSpacing = 1.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(connectionColor.copy(alpha = 0.2f))
+                        .border(1.dp, connectionColor.copy(alpha = 0.55f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(connectionColor))
+                    Text(
+                        if (backendConnected) "BACKEND" else "LOCAL",
+                        color = connectionColor,
+                        fontSize = 8.sp,
+                        letterSpacing = 1.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (backendConnected) RotatingStatusBorder()
             }
             IconButton(onClick = onSettings, modifier = Modifier.size(42.dp)) {
                 Text("⚙", color = Cyan, fontSize = 20.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun BoxScope.RotatingStatusBorder() {
+    val transition = rememberInfiniteTransition(label = "status-border")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing)
+        ),
+        label = "status-border-progress"
+    )
+
+    Canvas(Modifier.matchParentSize()) {
+        val strokeWidth = 2.dp.toPx()
+        val width = size.width - strokeWidth
+        val height = size.height - strokeWidth
+        if (width <= height) return@Canvas
+
+        val perimeter = 2 * (width - height) + Math.PI.toFloat() * height
+        val segmentLength = perimeter * 0.18f
+        drawRoundRect(
+            color = Magenta,
+            topLeft = Offset(strokeWidth / 2, strokeWidth / 2),
+            size = Size(width, height),
+            cornerRadius = CornerRadius(height / 2, height / 2),
+            style = Stroke(
+                width = strokeWidth,
+                pathEffect = PathEffect.dashPathEffect(
+                    floatArrayOf(segmentLength, perimeter - segmentLength),
+                    progress * perimeter
+                )
+            )
+        )
     }
 }
 

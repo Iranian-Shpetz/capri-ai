@@ -65,8 +65,10 @@ public sealed partial class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _glitchTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _voiceHoldTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _backendHealthTimer;
+    private readonly Microsoft.UI.Xaml.Shapes.Path _backendStatusSweep;
     private readonly Stopwatch _glitchClock = Stopwatch.StartNew();
     private bool _backendHealthCheckInProgress;
+    private double _backendStatusSweepPeriod;
 
     private static readonly (double Milliseconds, double Value)[] GlitchKeyframes =
     [
@@ -78,6 +80,18 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _backendStatusSweep = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Stroke = GetBrush("Magenta"),
+            StrokeThickness = 2,
+            StrokeDashCap = PenLineCap.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Visibility = Visibility.Collapsed
+        };
+        BackendStatusSweepCanvas.Children.Add(_backendStatusSweep);
+        BackendStatusSweepCanvas.SizeChanged += (_, _) => UpdateBackendStatusSweepGeometry();
+
         var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "kapri.ico");
         var windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(windowHandle);
@@ -741,6 +755,66 @@ public sealed partial class MainWindow : Window
         BackendStatusText.Foreground = color;
         BackendStatusDot.Fill = color;
         BackendStatusBadge.BorderBrush = GetBrush(connected ? "Cyan" : "PanelBorder");
+        _backendStatusSweep.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateBackendStatusSweepGeometry()
+    {
+        const double strokeThickness = 2;
+        var width = BackendStatusSweepCanvas.ActualWidth - strokeThickness;
+        var height = BackendStatusSweepCanvas.ActualHeight - strokeThickness;
+        if (width <= 0 || height <= 0) return;
+
+        var left = strokeThickness / 2;
+        var top = strokeThickness / 2;
+        var right = left + width;
+        var bottom = top + height;
+        var radius = height / 2;
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(left + radius, top),
+            IsClosed = true,
+            IsFilled = false
+        };
+        figure.Segments.Add(new LineSegment { Point = new Point(right - radius, top) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(right, top + radius),
+            Size = new Size(radius, radius),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(right, bottom - radius) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(right - radius, bottom),
+            Size = new Size(radius, radius),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(left + radius, bottom) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(left, bottom - radius),
+            Size = new Size(radius, radius),
+            SweepDirection = SweepDirection.Clockwise
+        });
+        figure.Segments.Add(new LineSegment { Point = new Point(left, top + radius) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(left + radius, top),
+            Size = new Size(radius, radius),
+            SweepDirection = SweepDirection.Clockwise
+        });
+
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        _backendStatusSweep.Data = geometry;
+        _backendStatusSweepPeriod = (2 * (width - height) + Math.PI * height) / strokeThickness;
+        var segmentLength = _backendStatusSweepPeriod * 0.18;
+        _backendStatusSweep.StrokeDashArray = new DoubleCollection
+        {
+            segmentLength,
+            _backendStatusSweepPeriod - segmentLength
+        };
     }
 
     private async Task CheckBackendHealthAsync()
@@ -1049,6 +1123,13 @@ public sealed partial class MainWindow : Window
 
     private void AnimateGlitchBands()
     {
+        if (_backendStatusSweep.Visibility == Visibility.Visible
+            && _backendStatusSweepPeriod > 0)
+        {
+            _backendStatusSweep.StrokeDashOffset =
+                _backendStatusSweepPeriod * (_glitchClock.Elapsed.TotalSeconds % 2.4) / 2.4;
+        }
+
         var width = GlitchCanvas.ActualWidth;
         var height = GlitchCanvas.ActualHeight;
         if (width <= 0 || height <= 0) return;
