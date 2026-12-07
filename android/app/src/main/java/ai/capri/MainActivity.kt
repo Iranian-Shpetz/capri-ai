@@ -1258,7 +1258,7 @@ private fun BoxScope.RotatingStatusBorder() {
         if (width <= height) return@Canvas
 
         val perimeter = 2 * (width - height) + Math.PI.toFloat() * height
-        val segmentLength = perimeter * 0.18f
+        val segmentLength = perimeter * 0.5f
         drawRoundRect(
             color = Magenta,
             topLeft = Offset(strokeWidth / 2, strokeWidth / 2),
@@ -1268,7 +1268,7 @@ private fun BoxScope.RotatingStatusBorder() {
                 width = strokeWidth,
                 pathEffect = PathEffect.dashPathEffect(
                     floatArrayOf(segmentLength, perimeter - segmentLength),
-                    progress * perimeter
+                    -progress * perimeter
                 )
             )
         )

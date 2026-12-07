@@ -809,7 +809,7 @@ public sealed partial class MainWindow : Window
         geometry.Figures.Add(figure);
         _backendStatusSweep.Data = geometry;
         _backendStatusSweepPeriod = (2 * (width - height) + Math.PI * height) / strokeThickness;
-        var segmentLength = _backendStatusSweepPeriod * 0.18;
+        var segmentLength = _backendStatusSweepPeriod * 0.5;
         _backendStatusSweep.StrokeDashArray = new DoubleCollection
         {
             segmentLength,
@@ -1127,7 +1127,7 @@ public sealed partial class MainWindow : Window
             && _backendStatusSweepPeriod > 0)
         {
             _backendStatusSweep.StrokeDashOffset =
-                _backendStatusSweepPeriod * (_glitchClock.Elapsed.TotalSeconds % 2.4) / 2.4;
+                -_backendStatusSweepPeriod * (_glitchClock.Elapsed.TotalSeconds % 2.4) / 2.4;
         }
 
         var width = GlitchCanvas.ActualWidth;
