@@ -1461,7 +1461,7 @@ private fun GlitchBackdrop() {
 
 private val httpClient: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
-    .readTimeout(300, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.MINUTES)
     .writeTimeout(30, TimeUnit.SECONDS)
     .build()
 

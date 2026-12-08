@@ -273,7 +273,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
         search_calls = 0
         search_attempted = False
         search_results: list[dict[str, str]] = []
-        async with httpx.AsyncClient(timeout=300) as client:
+        async with httpx.AsyncClient(timeout=20 * 60) as client:
             if should_search_web(request.message):
                 search_attempted = True
                 query = get_web_search_query(request.message)

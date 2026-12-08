@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
         RegexOptions.IgnoreCase | RegexOptions.Compiled
     );
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(5) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(20) };
     private readonly ClientStore _store = new();
     private readonly ObservableCollection<ConversationSummary> _conversations = [];
     private ClientSettings _settings = new();
