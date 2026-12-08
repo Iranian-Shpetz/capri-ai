@@ -96,9 +96,10 @@
             android:textSize="13sp"/>
       </LinearLayout>
 
-      <View
+      <ImageView
           android:layout_width="1dp"
           android:layout_height="match_parent"
+          android:contentDescription="@null"
           android:background="#5545F3E2"/>
 
       <LinearLayout
@@ -128,9 +129,10 @@
       </LinearLayout>
     </LinearLayout>
 
-    <View
+    <ImageView
         android:layout_width="match_parent"
         android:layout_height="1dp"
+        android:contentDescription="@null"
         android:background="#5545F3E2"/>
 
     <LinearLayout
@@ -155,9 +157,10 @@
           android:textColor="#858BA0"
           android:textSize="12sp"/>
 
-      <View
+      <ImageView
           android:layout_width="1dp"
           android:layout_height="match_parent"
+          android:contentDescription="@null"
           android:background="#5545F3E2"/>
 
       <TextView
