@@ -32,8 +32,9 @@ WEB_SEARCH_TOOL = {
     "function": {
         "name": "web_search",
         "description": (
-            "Search the public web when the user asks for current or recent information, "
-            "or explicitly asks you to look something up. Cite useful result URLs in your answer."
+            "Search and verify public facts using relevant sources. For ambiguous company "
+            "names, search the exact legal name and check identifiers; cross-check important "
+            "claims with independent sources when available. Cite useful result URLs."
         ),
         "parameters": {
             "type": "object",

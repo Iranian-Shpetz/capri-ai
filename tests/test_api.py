@@ -292,6 +292,8 @@ def test_company_questions_use_search_with_the_company_name(client, monkeypatch)
     assert "Не переноси факты с одноимённых или похожих организаций" in (
         observed_messages[0]["content"]
     )
+    assert "сверяй не менее двух независимых источников" in observed_messages[0]["content"]
+    assert "Не соглашайся автоматически" in observed_messages[0]["content"]
     assert "https://example.com/company" in response.json()["response"]
 
 
