@@ -389,6 +389,11 @@ fun CapriScreen() {
                         preferences.edit().putString("conversation_id", it).apply()
                     }
                     val answer = sendMessage(endpoint, key, activeId, text, gson)
+                    preferences.edit()
+                        .putString("widget_last_response", answer)
+                        .putString("widget_backend_status", "online")
+                        .apply()
+                    CapriWidgetProvider.updateWidgets(context)
                     withContext(Dispatchers.IO) {
                         conversationStore.addMessage(activeId, "user", text)
                         conversationStore.addMessage(activeId, "assistant", answer)
@@ -1018,7 +1023,7 @@ private class VoiceInputController(context: Context) : RecognitionListener {
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 }
 
-private fun encryptedPreferences(context: Context): SharedPreferences {
+internal fun encryptedPreferences(context: Context): SharedPreferences {
     val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
         .build()
@@ -1540,7 +1545,7 @@ private suspend fun createAndCacheConversation(
     return created
 }
 
-private suspend fun sendMessage(
+internal suspend fun sendMessage(
     serverUrl: String,
     apiKey: String,
     sessionId: String,
@@ -1577,7 +1582,7 @@ private suspend fun fetchConversations(
     return gson.fromJson(body, Array<ConversationSummary>::class.java)?.toList().orEmpty()
 }
 
-private suspend fun createConversation(
+internal suspend fun createConversation(
     serverUrl: String,
     apiKey: String,
     gson: Gson

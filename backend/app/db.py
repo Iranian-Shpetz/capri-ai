@@ -1,9 +1,45 @@
+import re
 import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
 
 SHARED_MEMORY_PROFILE_ID = "shared"
+HISTORY_STOP_WORDS = {
+    "а", "без", "бы", "в", "во", "вот", "все", "вы", "где", "да", "для",
+    "до", "его", "ее", "если", "же", "за", "и", "из", "или", "им", "их",
+    "к", "как", "ко", "когда", "кто", "ли", "мне", "мы", "на", "над",
+    "не", "него", "нее", "нет", "но", "о", "об", "от", "по", "под",
+    "при", "с", "со", "так", "там", "те", "то", "ты", "у", "уже",
+    "что", "это", "я", "the", "a", "an", "and", "did", "do", "for",
+    "from", "i", "me", "my", "of", "on", "or", "the", "to", "you",
+}
+HISTORY_TOKEN_PATTERN = re.compile(r"[a-zа-яё0-9]{3,}", re.IGNORECASE)
+HISTORY_SUFFIXES = (
+    "иями", "ями", "ами", "ией", "иям", "иях", "ого", "ему", "ому",
+    "ыми", "ими", "ее", "ие", "ые", "ое", "ая", "яя", "ую", "юю",
+    "ов", "ев", "ей", "ам", "ям", "ах", "ях", "ом", "ем", "ой",
+    "ий", "ый", "ую", "юю", "а", "я", "ы", "и", "е", "у", "ю",
+)
+
+
+def _history_search_terms(query: str) -> list[str]:
+    terms = []
+    for token in HISTORY_TOKEN_PATTERN.findall(query.casefold()):
+        if token in HISTORY_STOP_WORDS:
+            continue
+        stem = token
+        for suffix in HISTORY_SUFFIXES:
+            if stem.endswith(suffix) and len(stem) - len(suffix) >= 4:
+                stem = stem[:-len(suffix)]
+                break
+        if stem not in terms:
+            terms.append(stem)
+    return terms
+
+
+def _contains_link(text: str) -> bool:
+    return bool(re.search(r"https?://", text, re.IGNORECASE))
 
 
 class Database:
@@ -185,6 +221,102 @@ class Database:
                 (session_id, limit),
             ).fetchall()
         return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+    def relevant_history(
+        self,
+        query: str,
+        session_id: str,
+        limit: int = 8,
+    ) -> list[dict[str, str]]:
+        terms = _history_search_terms(query)
+        link_recall = bool(
+            re.search(
+                r"\b(?:ссылк\w*|url|link\w*|отправлял\w*|присылал\w*|"
+                r"посылал\w*|sent|shared)\b",
+                query,
+                re.IGNORECASE,
+            )
+        )
+        if not terms and not link_recall:
+            return []
+
+        conditions = []
+        parameters: list[str] = [session_id]
+        for term in terms:
+            conditions.append("content LIKE ?")
+            parameters.append(f"%{term}%")
+            capitalized_term = term[0].upper() + term[1:]
+            if capitalized_term != term:
+                conditions.append("content LIKE ?")
+                parameters.append(f"%{capitalized_term}%")
+        if link_recall:
+            conditions.extend(
+                [
+                    "content LIKE '%http://%'",
+                    "content LIKE '%https://%'",
+                ]
+            )
+
+        with self._connect() as connection:
+            candidates = connection.execute(
+                f"""
+                SELECT id, session_id, role, content
+                FROM messages
+                WHERE session_id != ?
+                  AND ({' OR '.join(conditions)})
+                ORDER BY id DESC
+                LIMIT 500
+                """,
+                parameters,
+            ).fetchall()
+
+            ranked = []
+            for row in candidates:
+                content = row["content"]
+                normalized_content = content.casefold()
+                score = sum(term in normalized_content for term in terms)
+                if link_recall and _contains_link(content):
+                    score += 0.25
+                if score:
+                    ranked.append((score, row["id"], row["session_id"]))
+
+            ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            selected = ranked[: min(3, limit)]
+            if not selected:
+                return []
+
+            context_rows = {}
+            for _, message_id, source_session_id in selected:
+                previous_rows = connection.execute(
+                    """
+                    SELECT id, role, content
+                    FROM messages
+                    WHERE session_id = ? AND id <= ?
+                    ORDER BY id DESC
+                    LIMIT 2
+                    """,
+                    (source_session_id, message_id),
+                ).fetchall()
+                next_rows = connection.execute(
+                    """
+                    SELECT id, role, content
+                    FROM messages
+                    WHERE session_id = ? AND id > ?
+                    ORDER BY id
+                    LIMIT 1
+                    """,
+                    (source_session_id, message_id),
+                ).fetchall()
+                for context_row in [*reversed(previous_rows), *next_rows]:
+                    context_rows[context_row["id"]] = {
+                        "role": context_row["role"],
+                        "content": context_row["content"],
+                    }
+
+        ordered_context = [
+            context_rows[message_id] for message_id in sorted(context_rows)
+        ]
+        return ordered_context[-limit:]
 
     def memories(self, limit: int = 50) -> list[str]:
         with self._connect() as connection:

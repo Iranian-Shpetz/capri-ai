@@ -1,0 +1,7 @@
+<resources>
+  <string name="widget_name">Capri AI</string>
+  <string name="widget_description">Capri AI: ответ, быстрый запрос и статус backend</string>
+  <string name="widget_send">Отправить запрос Capri AI</string>
+  <string name="widget_input_hint">Напиши Capri AI…</string>
+  <string name="widget_default_response">Здесь появится ответ Capri AI</string>
+</resources>

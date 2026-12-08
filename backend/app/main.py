@@ -64,6 +64,15 @@ SEARCH_REFUSAL_PATTERN = re.compile(
     r"(?:can't|cannot|do not have|don't have).{0,120}(?:search|browse|internet|web))",
     re.IGNORECASE | re.DOTALL,
 )
+HISTORY_RECALL_PATTERN = re.compile(
+    r"\b(?:помнишь|напомин\w*|отправлял\w*|присылал\w*|посылал\w*|"
+    r"говорил\w*|писал\w*|просил\w*|спрашивал\w*|обсуждал\w*|"
+    r"упоминал\w*|sent|shared|gave|told|asked|mentioned|showed|"
+    r"раньше|прежде|ранее|прошл\w*)\b"
+    r"|\b(?:what did i|what have i|do you remember|previous chat|earlier)\b"
+    r"|\bкакую?\s+ссылк\w*",
+    re.IGNORECASE,
+)
 
 
 class ChatRequest(BaseModel):
@@ -215,10 +224,16 @@ async def chat(request: ChatRequest) -> ChatResponse:
     offset = current_time.strftime("%z")
     formatted_offset = f"UTC{offset[:3]}:{offset[3:]}" if offset else "локальное время"
     memory_facts = database.memories()
+    history_context = (
+        database.relevant_history(request.message, request.session_id)
+        if HISTORY_RECALL_PATTERN.search(request.message)
+        else []
+    )
     system_prompt = build_system_prompt(
         model_name=settings.ollama_model,
         local_time=f"{current_time:%d.%m.%Y %H:%M} ({formatted_offset})",
         memory_facts=memory_facts,
+        history_context=history_context,
     )
     messages = [
         {"role": "system", "content": system_prompt},

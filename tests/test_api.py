@@ -461,6 +461,62 @@ def test_memory_context_keeps_user_preferences_and_responsibilities_about_the_us
     assert "Все факты ниже описывают пользователя, не тебя" in system_prompt
 
 
+def test_chat_retrieves_a_link_from_a_previous_conversation(client, monkeypatch):
+    captured_payload = {}
+    main.database.add_message(
+        "old-link-chat",
+        "user",
+        "Вот ссылка на таблицу с задачами: https://example.com/tasks",
+    )
+    main.database.add_message("old-link-chat", "assistant", "Сохранила ссылку.")
+
+    class MockAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            captured_payload.update(json)
+            return httpx.Response(
+                200,
+                json={"message": {"content": "Это https://example.com/tasks"}},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", MockAsyncClient)
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "Какую ссылку на таблицу с задачами я тебе отправлял?",
+            "session_id": "new-link-chat",
+        },
+    )
+
+    assert response.status_code == 200
+    system_prompt = captured_payload["messages"][0]["content"]
+    assert "Вот ссылка на таблицу с задачами: https://example.com/tasks" in system_prompt
+    assert "Не утверждай, что у тебя нет доступа к предыдущим диалогам" in system_prompt
+
+
+def test_relevant_history_excludes_the_current_conversation(client):
+    main.database.add_message(
+        "same-chat",
+        "user",
+        "Вот ссылка на таблицу с задачами: https://example.com/tasks",
+    )
+
+    assert main.database.relevant_history(
+        "Какую ссылку на таблицу с задачами я тебе отправлял?",
+        "same-chat",
+    ) == []
+
+
 def test_user_can_forget_a_saved_memory_without_calling_the_model(client, monkeypatch):
     def fail_if_model_is_called(*args, **kwargs):
         raise AssertionError("A forget command should not call the model.")
