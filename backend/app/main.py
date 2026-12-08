@@ -53,6 +53,20 @@ SEARCH_REQUEST_PATTERN = re.compile(
     r"|\b(?:в интернете|в сети|онлайн|on the web|online)\b",
     re.IGNORECASE,
 )
+COMPANY_LOOKUP_PATTERN = re.compile(
+    r"\bчто\s+(?:это\s+)?за\s+(?:компан\w*|организац\w*|предприяти\w*)\b"
+    r"|\b(?:расскажи|расскажите)\s+(?:мне\s+)?(?:о|про)\s+"
+    r"(?:компан\w*|организац\w*|предприяти\w*)\b"
+    r"|\bwhat\s+(?:is|company)\b.{0,100}\b(?:company|business|organization)\b"
+    r"|\bwho\s+(?:is|are)\b.{0,100}\b(?:company|business|organization)\b",
+    re.IGNORECASE,
+)
+COMPANY_QUESTION_PREFIX_PATTERN = re.compile(
+    r"^\s*(?:что\s+(?:это\s+)?за\s+(?:компан\w*|организац\w*|предприяти\w*)|"
+    r"(?:расскажи|расскажите)\s+(?:мне\s+)?(?:о|про)\s+"
+    r"(?:компан\w*|организац\w*|предприяти\w*))\s*[,;:\-–]?\s*",
+    re.IGNORECASE,
+)
 FRESH_INFORMATION_PATTERN = re.compile(
     r"\b(?:сегодня|сейчас|последн\w*|свеж\w*|актуальн\w*|новост\w*|"
     r"текущ\w*|погод\w*|курс\w*|цен\w*|расписан\w*|"
@@ -120,12 +134,14 @@ def is_current_time_question(message: str) -> bool:
 def should_search_web(message: str) -> bool:
     return bool(
         SEARCH_REQUEST_PATTERN.search(message)
+        or COMPANY_LOOKUP_PATTERN.search(message)
         or FRESH_INFORMATION_PATTERN.search(message)
     )
 
 
 def get_web_search_query(message: str) -> str:
     query = SEARCH_REQUEST_PATTERN.sub(" ", message)
+    query = COMPANY_QUESTION_PREFIX_PATTERN.sub("", query)
     query = re.sub(
         r"\b(?:и\s+)?(?:дай|покажи|расскажи|объясни|суммируй|перечисли|"
         r"and\s+(?:give|show|tell|explain|summarize)|provide)\b.*$",

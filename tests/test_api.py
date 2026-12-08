@@ -239,6 +239,62 @@ def test_explicit_web_search_runs_before_model_response(client, monkeypatch):
     assert "[Python.org]" not in response.json()["response"]
 
 
+def test_company_questions_use_search_with_the_company_name(client, monkeypatch):
+    observed_messages = []
+    search_queries = []
+
+    class MockAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, json):
+            observed_messages.extend(json["messages"])
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "content": "По найденным сведениям, это ООО Торговая группа Союз."
+                    }
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    async def mock_web_search(client, query):
+        search_queries.append(query)
+        return [
+            {
+                "title": "ООО Торговая группа Союз",
+                "url": "https://example.com/company",
+                "snippet": "Юридическое лицо с указанным названием.",
+            }
+        ]
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", MockAsyncClient)
+    monkeypatch.setattr(main, "web_search", mock_web_search)
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "Что за компания, ООО Торговая группа Союз?",
+            "session_id": "company-lookup-test",
+        },
+    )
+
+    assert response.status_code == 200
+    assert search_queries == ["ООО Торговая группа Союз"]
+    assert any(message.get("role") == "tool" for message in observed_messages)
+    assert "Не переноси факты с одноимённых или похожих организаций" in (
+        observed_messages[0]["content"]
+    )
+    assert "https://example.com/company" in response.json()["response"]
+
+
 def test_search_results_are_returned_if_model_refuses_to_use_them(client, monkeypatch):
     class MockAsyncClient:
         def __init__(self, timeout):
